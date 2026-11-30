@@ -15,7 +15,9 @@ The initial defense-in-depth helpers are:
   debugging workflows. `rmi` is allowed so a session can remove images it
   built; it can also remove any other image on the host daemon, including a
   sandbox's own, which the next rebuild restores. Bulk cleanup such as
-  `system prune` and `image prune` stays blocked; and
+  `system prune` and `image prune` stays blocked for sessions; only the
+  entrypoint's housekeeping loop calls the real binary, for a dangling-only
+  `image prune`; and
 - the Git configuration and wrappers, which provide an explicit place for
   push-policy enforcement. The guarded Git command rejects tag publication and
   pushes to configured protected branches, while its explicitly named real

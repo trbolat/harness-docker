@@ -84,6 +84,8 @@ services:
       GOPRIVATE: ${GOPRIVATE:-}
       GONOSUMDB: ${GONOSUMDB:-}
       GOPATH: ${HOST_HOME}/go
+      GOCACHE: ${HOST_HOME}/.cache/go-build
+      GO_CACHE_CAP_GB: ${GO_CACHE_CAP_GB:-40}
       HOST_USER: ${HOST_USER}
       HOST_HOME: ${HOST_HOME}
       CLAUDE_CONFIG_DIR: ${CLAUDE_CONFIG_DIR_HOST}

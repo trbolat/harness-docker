@@ -196,5 +196,9 @@ fi
 mkdir -p "$HOST_HOME/.config"
 chown "$HOST_USER:$HOST_USER" "$HOST_HOME/.config"
 
+# ── Disk housekeeping ─────────────────────────────────────────────
+# Trims the Go build cache and prunes dangling images every 15 minutes; see the script.
+gosu "$HOST_USER" /usr/local/bin/disk-housekeeping &
+
 # ── Drop to host user and exec CMD ──────────────────────────────
 exec gosu "$HOST_USER" "$@"

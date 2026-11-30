@@ -219,10 +219,11 @@ COPY scripts/git-wrapper.sh    /usr/bin/git
 COPY scripts/docker-wrapper.sh /usr/bin/docker
 COPY scripts/harness-session.sh /usr/local/bin/harness-session
 COPY scripts/entrypoint.sh     /usr/local/bin/entrypoint.sh
+COPY scripts/disk-housekeeping.sh /usr/local/bin/disk-housekeeping
 COPY docker/gitignore-global   /etc/gitignore_global
 COPY docker/gitconfig-system   /etc/gitconfig
 COPY scripts/profile-path.sh   /etc/profile.d/harness-path.sh
-RUN chmod +x /usr/bin/git /usr/bin/docker /usr/local/bin/entrypoint.sh \
+RUN chmod +x /usr/bin/git /usr/bin/docker /usr/local/bin/entrypoint.sh /usr/local/bin/disk-housekeeping \
       /usr/local/bin/harness-session /etc/profile.d/harness-path.sh \
     && ln -sf harness-session /usr/local/bin/claude-session \
     && ln -sf harness-session /usr/local/bin/codex-session \

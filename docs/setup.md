@@ -100,6 +100,21 @@ containers on the old content until the next start or rebuild. Use the memory-li
 setting where desired. Docker Desktop and Docker Engine reach host helpers via
 `host.docker.internal` and the configured host-gateway mapping.
 
+## Disk usage
+
+The harness keeps Go's build cache at `GOCACHE` (`~/.cache/go-build`) in the
+container's writable layer, where Go alone only drops entries unused for five
+days. Every 15 minutes the entrypoint's `disk-housekeeping` loop trims it once
+it exceeds `GO_CACHE_CAP_GB` (default 40): first the entries unused for a day,
+then, while it is still above, those unused for six hours and then two hours.
+Entries used within the last two hours always stay. Go refreshes an entry's
+modification time when a build uses it, so the hot set survives; `go clean
+-cache` is never run. The same pass prunes dangling images (`docker image prune`
+without `--all`), which Compose leaves behind whenever it rebuilds an image under
+a fixed tag. Tagged images and the build cache are untouched; cap the build
+cache in the Docker daemon's own configuration. The loop logs to the container
+log, and a failed pass is retried at the next one.
+
 ## SSH agent forwarding
 
 When `SSH_AUTH_SOCK` points at a socket, the controller keeps a `socat` relay on
