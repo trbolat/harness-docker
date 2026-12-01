@@ -18,7 +18,7 @@ for files in '-f docker-compose.yml' '-f docker-compose.yml -f config/docker-com
   sed -n '/^  socket-proxy:/,/^networks:/p' "$TMP/out" | grep -q '^    read_only: true$'
   sed -n '/^  socket-proxy:/,/^networks:/p' "$TMP/out" | grep -q '^    tmpfs:$'
   for path in "$home/.claude" "$home/.codex" "$home/.pi/agent" "$home/.vibe" "$home/.config/opencode" "$home/.local/share/opencode" "$home/go/pkg" "$ROOT/gpg-keys" "$ROOT/config/harness-notifier" "$ROOT/config/custom-bin"; do grep -Fq "source: $path" "$TMP/out"; done
-  for key in DOCKER_HOST GOCACHE GO_CACHE_CAP_GB GITHUB_TOKEN GITLAB_TOKEN OPENAI_API_KEY ANTHROPIC_API_KEY MISTRAL_API_KEY CLAUDE_CONFIG_DIR CODEX_HOME PI_CODING_AGENT_DIR VIBE_HOME AWS_AI_PROXY_ENABLED; do grep -q "^      $key:" "$TMP/out"; done
+  for key in DOCKER_HOST GOCACHE GO_CACHE_CAP_GB RAGNAR_CR_RUNS_DIR GITHUB_TOKEN GITLAB_TOKEN OPENAI_API_KEY ANTHROPIC_API_KEY MISTRAL_API_KEY CLAUDE_CONFIG_DIR CODEX_HOME PI_CODING_AGENT_DIR VIBE_HOME AWS_AI_PROXY_ENABLED; do grep -q "^      $key:" "$TMP/out"; done
   for key in OPENCODE_CONFIG_DIR XDG_CONFIG_HOME XDG_DATA_HOME; do if grep -q "^      $key:" "$TMP/out"; then exit 1; fi; done
   for arg in HOST_UID HOST_USER HOST_HOME GO_VERSION CONTAINER_SHELL EXTRA_PACKAGES EXTRA_GO_PACKAGES EXTRA_NPM_PACKAGES CC_VERSION CODEX_VERSION PI_VERSION VIBE_VERSION OPENCODE_VERSION VERSION; do grep -q "^        $arg:" "$TMP/out"; done
 done

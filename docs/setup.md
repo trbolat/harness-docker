@@ -111,7 +111,10 @@ Entries used within the last two hours always stay. Go refreshes an entry's
 modification time when a build uses it, so the hot set survives; `go clean
 -cache` is never run. The same pass prunes dangling images (`docker image prune`
 without `--all`), which Compose leaves behind whenever it rebuilds an image under
-a fixed tag. Tagged images and the build cache are untouched; cap the build
+a fixed tag. It also removes ragnar-cr review runs a day after they were made
+(`RAGNAR_CR_RUNS_DIR`, `~/.ragnar-cr/runs`, which ragnar-cr reads as its run
+directory): each keeps two full checkouts only as the parent of a later
+`--recheck`. Tagged images and the build cache are untouched; cap the build
 cache in the Docker daemon's own configuration. The loop logs to the container
 log, and a failed pass is retried at the next one.
 

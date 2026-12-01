@@ -47,9 +47,19 @@ new_cache() {
   printf '%s' "$cache"
 }
 
+RUNS="$TMP_ROOT/review-runs"
+
 run_once() {
   : > "$FAKE_DOCKER_LOG"
-  env GOCACHE="$1" GO_CACHE_CAP_GB="$2" FAKE_RECLAIMED="$3" "$SCRIPT" --once 2> "$TMP_ROOT/stderr"
+  env GOCACHE="$1" GO_CACHE_CAP_GB="$2" FAKE_RECLAIMED="$3" RAGNAR_CR_RUNS_DIR="$RUNS" "$SCRIPT" --once 2> "$TMP_ROOT/stderr"
+}
+
+# A review run directory made <hours> ago, holding a file so a removal is visible.
+review_run() {
+  local path="$RUNS/$1" hours="$2"
+  mkdir -p "$path/project-source-branch"
+  touch "$path/project-source-branch/main.go"
+  python3 -c 'import os, sys, time; t = time.time() - float(sys.argv[2]) * 3600; os.utime(sys.argv[1], (t, t))' "$path" "$hours"
 }
 
 echo
@@ -96,6 +106,27 @@ else
   fail "a prune that reclaimed space is logged, and a missing cache is no error"
 fi
 
+review_run connectors-0123abcd/155/run-1 30
+review_run connectors-0123abcd/155/run-2 2
+review_run connectors-0123abcd/ranges/a...b/run-1 30
+run_once "$TMP_ROOT/no-cache-yet" 40 0B
+if [[ ! -e "$RUNS/connectors-0123abcd/155/run-1" && ! -e "$RUNS/connectors-0123abcd/ranges/a...b/run-1" ]]; then
+  ok "review runs made over a day ago are removed, pull-request and range runs alike"
+else
+  fail "review runs made over a day ago are removed, pull-request and range runs alike"
+fi
+if [[ -e "$RUNS/connectors-0123abcd/155/run-2/project-source-branch/main.go" ]]; then
+  ok "a review run made within the day stays"
+else
+  fail "a review run made within the day stays"
+fi
+if grep -q 'removed 2 ragnar-cr review runs older than a day' "$TMP_ROOT/stderr"; then ok "a removal is logged with its count"; else fail "a removal is logged with its count: $(cat "$TMP_ROOT/stderr")"; fi
+
+if env GOCACHE="$TMP_ROOT/x" GO_CACHE_CAP_GB=40 FAKE_RECLAIMED=0B "$SCRIPT" --once 2>/dev/null; then
+  fail "an unset RAGNAR_CR_RUNS_DIR fails the start"
+else
+  ok "an unset RAGNAR_CR_RUNS_DIR fails the start"
+fi
 if env GO_CACHE_CAP_GB=40 FAKE_RECLAIMED=0B "$SCRIPT" --once 2>/dev/null; then
   fail "an unset GOCACHE fails the start"
 else
