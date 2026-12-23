@@ -301,7 +301,9 @@ user's temporary files to sandbox processes.
 - Harness extensions, packages, plugins, skills, prompts, and local instruction
   files are trusted code or trusted input. `~/AGENTS.md` and `~/CLAUDE.md` are
   writable from the sandbox, so a session can change the instructions that
-  later host and sandbox sessions load.
+  later host and sandbox sessions load. Claude Code plugins from a marketplace
+  with `autoUpdate` on update at session start (`FORCE_AUTOUPDATE_PLUGINS=1`),
+  so that marketplace's new releases run without review in the image build.
 - OpenCode configuration and data directories are both mounted read-write and
   can contain provider authentication as well as session data.
 - The notification server's bundled sound playback is macOS-specific unless its

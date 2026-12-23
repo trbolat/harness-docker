@@ -14,6 +14,12 @@ case "$HARNESS" in
         ;;
 esac
 
+# `docker exec` starts processes with umask 000, unlike the container's own
+# init (022), so without this every file a session writes into the mounted
+# host directories is group- and world-writable, and tools that check
+# permissions refuse it.
+umask 022
+
 SESSION_VAR=$(printf '%s_SESSION_ID' "$HARNESS" | tr '[:lower:]' '[:upper:]')
 eval "SESSION_ID=\${$SESSION_VAR:-}"
 

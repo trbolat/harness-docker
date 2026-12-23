@@ -424,6 +424,9 @@ out=$(env -i PATH="/usr/bin:/bin:$TMP/session-bin" HARNESS_DOCKER_PATH_PREPEND="
 [[ "$out" == "$project/shims:/usr/bin:/bin:$TMP/session-bin"$'\n'"$project/shims" ]]
 out=$(env -i PATH="/usr/bin:/bin:$TMP/session-bin" HARNESS_DOCKER_PATH_PREPEND="$project/shims" HARNESS_DOCKER_RUN_COMMAND='printf "%s\n" "$PATH"' "$TMP/session-bin/claude-session" </dev/null)
 [[ "$out" == "$project/shims:/usr/bin:/bin:$TMP/session-bin" ]]
+# docker exec starts the wrapper with umask 000; the session runs with 022.
+out=$(umask 000; env -i PATH="/usr/bin:/bin:$TMP/session-bin" HARNESS_DOCKER_RUN_COMMAND='umask' "$TMP/session-bin/claude-session" </dev/null)
+[[ "$out" == 0022 ]]
 # Same-named files in the prefix directory replace neither the harness nor `sh`, nor the wrapper's cleanup helpers.
 for name in claude sh sleep; do printf '#!/bin/sh\necho SHIMMED\n' > "$project/shims/$name"; chmod +x "$project/shims/$name"; done
 out=$(env -i PATH="/usr/bin:/bin:$TMP/session-bin" HARNESS_DOCKER_PATH_PREPEND="$project/shims" "$TMP/session-bin/claude-session" </dev/null)

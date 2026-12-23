@@ -5,6 +5,12 @@ Claude Code is installed in the shared image with the vendor installer. Set the
 keeps the installer's current release. The image supplies `claude-session` and
 `claude-notifier` integration commands.
 
+Claude Code does not update itself in the sandbox (`DISABLE_AUTOUPDATER=1`); a
+`rebuild` installs a newer release. Plugins still update in the background
+(`FORCE_AUTOUPDATE_PLUGINS=1`) from every marketplace whose `autoUpdate` is on,
+so a session start can bring in new plugin code without a rebuild. Sessions
+share the mounted `~/.claude`, so one session's update applies to all of them.
+
 Claude state is expected under `~/.claude` or `CLAUDE_CONFIG_DIR`. Authenticate
 on the host before mounting that state. Because sandbox processes can read and
 modify it, use a dedicated account or limited credentials when appropriate.
