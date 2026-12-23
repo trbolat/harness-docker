@@ -38,6 +38,10 @@ mkdir -p "$TMP/slackbin" "$TMP/home-plain/.config" "$TMP/home-slack/.config/slac
 printf '{"team":"fixture"}\n' > "$TMP/home-slack/.config/slackcli/workspaces.json"
 printf '#!/bin/bash\necho slackcli-mock\n' > "$TMP/slackbin/slackcli"
 chmod +x "$TMP/slackbin/slackcli"
+# A host mise for the auto probe; there is no config directory for mise.
+mkdir -p "$TMP/misebin"
+printf '#!/bin/bash\necho mise-mock\n' > "$TMP/misebin/mise"
+chmod +x "$TMP/misebin/mise"
 
 # Resolve in a subshell with a PATH that has the host tools or not. A minimal
 # PATH keeps any real go/rustc out of the test.
@@ -48,7 +52,7 @@ resolve() { # <host go: y|n> <host rust: y|n> VAR=value... -> "GO|RUST|GOMODE|RU
   shift 2
   (
     unset GO_TOOLCHAIN RUST_TOOLCHAIN GO_VERSION RUST_VERSION EXTRA_GO_PACKAGES EXTRA_CARGO_PACKAGES \
-      E2E_BROWSER_TOOLCHAIN BROWSER_VERSION SLACKCLI_TOOL SLACKCLI_VERSION
+      E2E_BROWSER_TOOLCHAIN BROWSER_VERSION SLACKCLI_TOOL SLACKCLI_VERSION MISE_TOOL MISE_VERSION
     export PATH="$hostpath" TOOLCHAIN_BUILD=true
     for kv in "$@"; do export "${kv?}"; done
     die() { echo "Error: $*" >&3; exit 1; }  # fd 3 keeps errors while notes are dropped
@@ -63,7 +67,7 @@ resolve() { # <host go: y|n> <host rust: y|n> VAR=value... -> "GO|RUST|GOMODE|RU
 resolve_browser() { # VAR=value... -> "E2E_BROWSER_TOOLCHAIN|BROWSER_VERSION"
   (
     unset GO_TOOLCHAIN RUST_TOOLCHAIN GO_VERSION RUST_VERSION EXTRA_GO_PACKAGES EXTRA_CARGO_PACKAGES \
-      E2E_BROWSER_TOOLCHAIN BROWSER_VERSION SLACKCLI_TOOL SLACKCLI_VERSION
+      E2E_BROWSER_TOOLCHAIN BROWSER_VERSION SLACKCLI_TOOL SLACKCLI_VERSION MISE_TOOL MISE_VERSION
     export PATH="$TMP/bin:$TMP/tools" TOOLCHAIN_BUILD=true
     for kv in "$@"; do export "${kv?}"; done
     die() { echo "Error: $*" >&3; exit 1; }
@@ -90,7 +94,7 @@ resolve_slack() { # <host slackcli: y|n|empty-dir> <config dir: y|n|host-home> V
   shift 2
   (
     unset GO_TOOLCHAIN RUST_TOOLCHAIN GO_VERSION RUST_VERSION EXTRA_GO_PACKAGES EXTRA_CARGO_PACKAGES \
-      E2E_BROWSER_TOOLCHAIN BROWSER_VERSION SLACKCLI_TOOL SLACKCLI_VERSION
+      E2E_BROWSER_TOOLCHAIN BROWSER_VERSION SLACKCLI_TOOL SLACKCLI_VERSION MISE_TOOL MISE_VERSION
     export PATH="$hostpath" TOOLCHAIN_BUILD=true HOME="$home" HOST_HOME="$home"
     for kv in "$@"; do export "${kv?}"; done
     die() { echo "Error: $*" >&3; exit 1; }
@@ -98,6 +102,25 @@ resolve_slack() { # <host slackcli: y|n|empty-dir> <config dir: y|n|host-home> V
     source "$ROOT/bin/lib/toolchains.sh"
     resolve_toolchains 2>/dev/null
     printf '%s|%s' "$SLACKCLI_VERSION" "$SLACKCLI_TOOL"
+  ) 3>&2
+}
+
+# mise resolution in the same subshell shape: VERSION|MODE. A host mise in PATH
+# is the only auto probe, and HOME is set explicitly like resolve_slack.
+resolve_mise() { # <host mise: y|n> VAR=value... -> "MISE_VERSION|MISE_TOOL"
+  local hostpath="$TMP/bin:$TMP/tools" home="$TMP/home-plain"
+  [[ "$1" != y ]] || hostpath="$TMP/misebin:$hostpath"
+  shift
+  (
+    unset GO_TOOLCHAIN RUST_TOOLCHAIN GO_VERSION RUST_VERSION EXTRA_GO_PACKAGES EXTRA_CARGO_PACKAGES \
+      E2E_BROWSER_TOOLCHAIN BROWSER_VERSION SLACKCLI_TOOL SLACKCLI_VERSION MISE_TOOL MISE_VERSION
+    export PATH="$hostpath" TOOLCHAIN_BUILD=true HOME="$home" HOST_HOME="$home"
+    for kv in "$@"; do export "${kv?}"; done
+    die() { echo "Error: $*" >&3; exit 1; }
+    # shellcheck source=bin/lib/toolchains.sh
+    source "$ROOT/bin/lib/toolchains.sh"
+    resolve_toolchains 2>/dev/null
+    printf '%s|%s' "$MISE_VERSION" "$MISE_TOOL"
   ) 3>&2
 }
 
@@ -155,11 +178,12 @@ assert_eq "$(resolve y n 'MOCK_GO_OUT=go version devel go1.26-abc linux/amd64')"
 assert_eq "$(resolve n n TOOLCHAIN_BUILD=false RUST_TOOLCHAIN=yes MOCK_OFFLINE=1)" '||auto|yes' 'non-build yes, no host'
 assert_eq "$(resolve n n TOOLCHAIN_BUILD=false GO_TOOLCHAIN=maybe EXTRA_GO_PACKAGES=a)" '||maybe|auto' 'non-build bad mode is not fatal'
 assert_eq "$(resolve y y TOOLCHAIN_BUILD=false)" 'go1.24.3|1.83.0|auto|auto' 'non-build host versions'
-out=$( (export TOOLCHAIN_BUILD=false RUST_TOOLCHAIN=yes HOME="$TMP/home-plain" HOST_HOME="$TMP/home-plain" PATH="$TMP/bin:$TMP/tools"; die() { exit 1; }; source "$ROOT/bin/lib/toolchains.sh"; unset GO_TOOLCHAIN GO_VERSION RUST_VERSION E2E_BROWSER_TOOLCHAIN SLACKCLI_TOOL SLACKCLI_VERSION; resolve_toolchains; print_toolchain_summary) )
+out=$( (export TOOLCHAIN_BUILD=false RUST_TOOLCHAIN=yes HOME="$TMP/home-plain" HOST_HOME="$TMP/home-plain" PATH="$TMP/bin:$TMP/tools"; die() { exit 1; }; source "$ROOT/bin/lib/toolchains.sh"; unset GO_TOOLCHAIN GO_VERSION RUST_VERSION E2E_BROWSER_TOOLCHAIN SLACKCLI_TOOL SLACKCLI_VERSION MISE_TOOL MISE_VERSION; resolve_toolchains; print_toolchain_summary) )
 grep -Fq 'Rust    mode=yes  version=unresolved' <<< "$out"
 grep -Fq 'Go      mode=auto version=not installed' <<< "$out"
 grep -Fq 'Browser mode=no   version=not installed' <<< "$out"
 grep -Fq 'Slack   mode=auto version=not installed' <<< "$out"
+grep -Fq 'Mise    mode=auto version=not installed' <<< "$out"
 if grep -Fq 'config=' <<< "$out"; then echo 'a Slack tool that is off named a config mount' >&2; exit 1; fi
 grep -Fq 'Toolchains (configured):' <<< "$out"
 
@@ -216,7 +240,7 @@ assert_eq "$(resolve_slack y y SLACKCLI_TOOL=no)" '|no' 'slack no ignores host s
 if out=$(resolve_slack n n SLACKCLI_TOOL=maybe 2>&1); then echo 'slack maybe unexpectedly succeeded' >&2; exit 1; fi
 grep -Fq "SLACKCLI_TOOL must be yes, auto, or no (got 'maybe')" <<< "$out"
 assert_eq "$(resolve_slack n n SLACKCLI_TOOL=maybe TOOLCHAIN_BUILD=false)" '|maybe' 'non-build bad slack mode is not fatal'
-out=$( (export TOOLCHAIN_BUILD=false HOME="$TMP/home-slack" HOST_HOME="$TMP/home-slack" PATH="$TMP/slackbin:$TMP/bin:$TMP/tools" SLACKCLI_TOOL=yes; die() { exit 1; }; source "$ROOT/bin/lib/toolchains.sh"; unset GO_TOOLCHAIN GO_VERSION RUST_VERSION E2E_BROWSER_TOOLCHAIN; resolve_toolchains; print_toolchain_summary) )
+out=$( (export TOOLCHAIN_BUILD=false HOME="$TMP/home-slack" HOST_HOME="$TMP/home-slack" PATH="$TMP/slackbin:$TMP/bin:$TMP/tools" SLACKCLI_TOOL=yes; die() { exit 1; }; source "$ROOT/bin/lib/toolchains.sh"; unset GO_TOOLCHAIN GO_VERSION RUST_VERSION E2E_BROWSER_TOOLCHAIN MISE_TOOL MISE_VERSION; resolve_toolchains; print_toolchain_summary) )
 grep -Fq 'Slack   mode=yes  version=0.21.1' <<< "$out"
 grep -Fq "config=$TMP/home-slack/.config/slackcli (rw)" <<< "$out"
 # yes on a host without a config: the probe finds only a slackcli in PATH, so
@@ -224,7 +248,7 @@ grep -Fq "config=$TMP/home-slack/.config/slackcli (rw)" <<< "$out"
 # build will mount read-write (this run itself creates the empty directory).
 rm -rf "$TMP/home-yes/.config"
 mkdir -p "$TMP/home-yes"
-out=$( (export TOOLCHAIN_BUILD=false HOME="$TMP/home-yes" HOST_HOME="$TMP/home-yes" PATH="$TMP/slackbin:$TMP/bin:$TMP/tools" SLACKCLI_TOOL=yes; die() { exit 1; }; source "$ROOT/bin/lib/toolchains.sh"; unset GO_TOOLCHAIN GO_VERSION RUST_VERSION E2E_BROWSER_TOOLCHAIN; resolve_toolchains; print_toolchain_summary) )
+out=$( (export TOOLCHAIN_BUILD=false HOME="$TMP/home-yes" HOST_HOME="$TMP/home-yes" PATH="$TMP/slackbin:$TMP/bin:$TMP/tools" SLACKCLI_TOOL=yes; die() { exit 1; }; source "$ROOT/bin/lib/toolchains.sh"; unset GO_TOOLCHAIN GO_VERSION RUST_VERSION E2E_BROWSER_TOOLCHAIN MISE_TOOL MISE_VERSION; resolve_toolchains; print_toolchain_summary) )
 grep -Fq 'Slack   mode=yes  version=0.21.1' <<< "$out"
 # The probe itself never creates the directory; the mount code does, and with
 # the tool on it names the empty directory it just made.
@@ -236,6 +260,18 @@ assert_eq "$(resolve_slack n empty-dir)" '|auto' 'slack auto with empty config d
 # The probe follows HOST_HOME like the mount does, so a redirected host home
 # resolves the same directory the build mounts even when $HOME differs.
 assert_eq "$(resolve_slack n host-home HOST_HOME="$TMP/home-slack")" '0.21.1|auto' 'slack auto probes HOST_HOME config'
+# The mise tool: auto probes the host binary only; there is no version lookup
+# and no config directory, so the resolved version is only the pin or empty.
+assert_eq "$(resolve_mise n)" '|auto' 'mise auto without host mise is off'
+assert_eq "$(resolve_mise y)" '2026.12.10|auto' 'mise auto with host mise'
+assert_eq "$(resolve_mise n MISE_TOOL=yes)" '2026.12.10|yes' 'mise yes without host mise'
+assert_eq "$(resolve_mise y MISE_TOOL=no)" '|no' 'mise no ignores host mise'
+if out=$(resolve_mise n MISE_TOOL=maybe 2>&1); then echo 'mise maybe unexpectedly succeeded' >&2; exit 1; fi
+grep -Fq "MISE_TOOL must be yes, auto, or no (got 'maybe')" <<< "$out"
+assert_eq "$(resolve_mise n MISE_TOOL=maybe TOOLCHAIN_BUILD=false)" '|maybe' 'non-build bad mise mode is not fatal'
+out=$( (export TOOLCHAIN_BUILD=false HOME="$TMP/home-plain" HOST_HOME="$TMP/home-plain" PATH="$TMP/misebin:$TMP/bin:$TMP/tools" MISE_TOOL=yes; die() { exit 1; }; source "$ROOT/bin/lib/toolchains.sh"; unset GO_TOOLCHAIN GO_VERSION RUST_VERSION E2E_BROWSER_TOOLCHAIN SLACKCLI_TOOL SLACKCLI_VERSION; resolve_toolchains; print_toolchain_summary) )
+grep -Fq 'Mise    mode=yes  version=2026.12.10' <<< "$out"
+if grep -Fq 'config=' <<< "$out"; then echo 'mise must not name a config mount' >&2; exit 1; fi
 # Stubs: one line on stderr, exit 1, named for the right setting.
 mkdir -p "$TMP/stubs"
 for cmd in go gofmt gopls cargo rustc rustup rustfmt cargo-clippy clippy-driver rust-analyzer chromium chromium-browser; do
@@ -265,7 +301,7 @@ render() { # VAR=value... -> compose config of the base file plus the toolchain 
     export HOST_HOME="$home" HOME="$home"
     unset GOPATH CARGO_HOME SCCACHE SCCACHE_DIR SCCACHE_CACHE_SIZE GO_VERSION RUST_VERSION \
       E2E_BROWSER_TOOLCHAIN PUPPETEER_SKIP_DOWNLOAD PUPPETEER_EXECUTABLE_PATH PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD \
-      SLACKCLI_TOOL SLACKCLI_VERSION
+      SLACKCLI_TOOL SLACKCLI_VERSION MISE_TOOL MISE_VERSION
     for kv in "$@"; do export "${kv?}"; done
     # shellcheck source=bin/lib/toolchains.sh
     source "$ROOT/bin/lib/toolchains.sh"
@@ -276,7 +312,7 @@ render() { # VAR=value... -> compose config of the base file plus the toolchain 
       CLAUDE_CONFIG_DIR_HOST="$home/.claude" CODEX_HOME_HOST="$home/.codex" PI_CODING_AGENT_DIR_HOST="$home/.pi/agent" \
       VIBE_HOME_HOST="$home/.vibe" OPENCODE_CONFIG_DIR_HOST="$home/.config/opencode" OPENCODE_DATA_DIR_HOST="$home/.local/share/opencode" \
       AGY_HOME_HOST="$home/.gemini" \
-      GO_VERSION="${GO_VERSION:-}" RUST_VERSION="${RUST_VERSION:-}" \
+      GO_VERSION="${GO_VERSION:-}" RUST_VERSION="${RUST_VERSION:-}" MISE_VERSION="${MISE_VERSION:-}" \
       docker compose --env-file /dev/null "${files[@]}" config
   )
 }
@@ -340,7 +376,7 @@ grep -Fq "target: $TMP/cargo-custom/registry" <<< "$out"
 grep -Fq "target: $TMP/cargo-custom/git" <<< "$out"
 grep -Fq "CARGO_HOME: $TMP/cargo-custom" <<< "$out"
 grep -Fq "$TMP/cargo-custom/bin:" <<< "$out"   # PATH carries the mirrored cargo bin directory
-grep -Eq "PATH: .*/usr/local/custom-bin:/usr/local/go/bin:/usr/local/cargo/bin:" <<< "$out"
+grep -Fxq "      PATH: $home/.local/bin:/usr/local/custom-bin:$home/.local/share/mise/shims:/usr/local/go/bin:/usr/local/cargo/bin:$TMP/cargo-custom/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" <<< "$out"
 # A failed cache directory creation skips that mount without losing the other.
 mkdir -p "$TMP/cargo-fail"
 printf 'file\n' > "$TMP/cargo-fail/registry"
@@ -430,10 +466,16 @@ slack_mode=$(stat -c '%a' "$home/.config/slackcli" 2>/dev/null || stat -f '%Lp' 
 assert_eq "$slack_mode" '755' 'existing slackcli dir mode kept'
 rm -rf "$home/.config/slackcli"
 mkdir -p "$TMP/slack-fail-home" && printf 'file\n' > "$TMP/slack-fail-home/.config"
-out=$( (unset E2E_BROWSER_TOOLCHAIN GO_VERSION RUST_VERSION SLACKCLI_TOOL; export HOST_HOME="$TMP/slack-fail-home" HOME="$TMP/slack-fail-home" SLACKCLI_VERSION=0.21.1; source "$ROOT/bin/lib/toolchains.sh"; toolchain_compose_yaml) 2>"$TMP/slack-warn" )
+out=$( (unset E2E_BROWSER_TOOLCHAIN GO_VERSION RUST_VERSION SLACKCLI_TOOL MISE_TOOL MISE_VERSION; export HOST_HOME="$TMP/slack-fail-home" HOME="$TMP/slack-fail-home" SLACKCLI_VERSION=0.21.1; source "$ROOT/bin/lib/toolchains.sh"; toolchain_compose_yaml) 2>"$TMP/slack-warn" )
 [[ -z "$out" ]]
 [[ $(wc -l < "$TMP/slack-warn" | tr -d ' ') == 1 ]]
 grep -Fq "Warning: could not create Slack CLI state directory $TMP/slack-fail-home/.config/slackcli" "$TMP/slack-warn"
+
+# The mise build argument passes through and adds no config directory mount.
+out=$(render MISE_VERSION=2026.12.10)
+grep -Fq 'MISE_VERSION: 2026.12.10' <<< "$out"
+if grep -Fq "$home/.config/mise" <<< "$out"; then echo 'mise config directory must not be mounted' >&2; exit 1; fi
+if grep -Fq "$home/.local/share/mise" <<< "$out"; then echo 'mise data directory must not be mounted' >&2; exit 1; fi
 
 # The entrypoint hands the container's CARGO_HOME to the mirrored user, and
 # only that directory; mounted host cache directories are never chowned. A
@@ -455,18 +497,24 @@ if grep -E 'cargo install[^#]*(cargo-audit|cargo-deny)' "$ROOT/Dockerfile" >/dev
 grep -Fq 'FROM cgr.dev/chainguard/wolfi-base@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc AS base' "$ROOT/Dockerfile"
 if grep -Fq 'wolfi-base:latest' "$ROOT/Dockerfile"; then echo 'base image must stay digest-pinned' >&2; exit 1; fi
 grep -Fq 'RUN docker compose version && docker buildx version' "$ROOT/Dockerfile"
-grep -Fq 'RUN for c in git make bash curl jq rg fd gpg gpg2 gpg-agent gpgconf ssh ssh-add ssh-agent scp sftp ssh-keygen ssh-keyscan pdftotext ps sudo gcc g++ cc file dash elvish fish nu zsh unzip patch wget nc ip ifconfig nslookup dig ldd getent getconf pinentry fc-list zstd htop vim nano strace rsync sqlite3 envsubst gh glab useradd node npm docker gosu python3 pip3 socat aws; do command -v "$c" >/dev/null || { echo "missing $c"; exit 1; }; done' "$ROOT/Dockerfile"
+grep -Fq 'RUN for c in git make bash curl jq kcat column protoc rg fd gpg gpg2 gpg-agent gpgconf ssh ssh-add ssh-agent scp sftp ssh-keygen ssh-keyscan pdftotext ps sudo gcc g++ cc file dash elvish fish nu zsh unzip patch wget nc ip ifconfig nslookup dig ldd getent getconf pinentry fc-list zstd htop vim nano strace rsync sqlite3 envsubst gh glab useradd node npm docker gosu python3 pip3 socat aws; do command -v "$c" >/dev/null || { echo "missing $c"; exit 1; }; done' "$ROOT/Dockerfile"
 grep -Fq 'RUN test -f /usr/share/zoneinfo/Europe/Prague' "$ROOT/Dockerfile"
 grep -Fq 'test "$(npm root -g)" = /usr/local/lib/node_modules' "$ROOT/Dockerfile"
 grep -Fq "node -e 'require(\"typescript\")'" "$ROOT/Dockerfile"
 grep -Fq 'FROM base AS install-shellcheck' "$ROOT/Dockerfile"
+grep -Fq 'FROM base AS install-mise' "$ROOT/Dockerfile"
 grep -Fq 'FROM base AS install-cargo-deny' "$ROOT/Dockerfile"
 grep -Fq 'FROM base AS install-slackcli' "$ROOT/Dockerfile"
 grep -Fq 'ARG SHELLCHECK_VERSION=0.12.0' "$ROOT/Dockerfile"
+grep -Fq 'ARG MISE_VERSION=""' "$ROOT/Dockerfile"
+grep -Fq 'TOOLCHAIN_MISE_VERSION=2026.12.10' "$ROOT/bin/lib/toolchains.sh"
+grep -Fq 'strip --strip-unneeded /out/usr/local/bin/mise' "$ROOT/Dockerfile"
 grep -Fq 'ARG CARGO_DENY_VERSION=0.22.3' "$ROOT/Dockerfile"
 for sha in \
   11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e \
   67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed \
+  05e5e54d05d5babc491f7eae3173a55d73a17101c0391d0d9102b09578db1119 \
+  a80d4acd501f0e48daee4d6575d77fbcc73148d6fbef2f95d2c4777e3f13cc57 \
   f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c \
   7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d \
   1fce767ed70021732c7384cba85995850a076d7b09b8597b9cee553107e82b25 \
@@ -475,11 +523,14 @@ do
   grep -Fq "$sha" "$ROOT/Dockerfile" || { echo "missing pinned checksum $sha" >&2; exit 1; }
 done
 grep -Fq 'COPY --from=install-shellcheck /out/ /' "$ROOT/Dockerfile"
+grep -Fq 'COPY --from=install-mise /out/ /' "$ROOT/Dockerfile"
 grep -Fq 'COPY --from=install-cargo-deny /out/ /' "$ROOT/Dockerfile"
 grep -Fq 'COPY --from=install-slackcli /out/ /' "$ROOT/Dockerfile"
 # The Slack CLI installs nothing when it is off, and unlike the language
-# toolchains it needs no stub: nothing shadows a host slackcli.
+# toolchains it needs no stub: nothing shadows a host slackcli. mise is
+# optional the same way and needs no stub either.
 if grep -Eq 'install-toolchain-stubs.sh /out slackcli' "$ROOT/Dockerfile"; then echo 'slackcli needs no stub' >&2; exit 1; fi
+if grep -Eq 'install-toolchain-stubs.sh /out mise' "$ROOT/Dockerfile"; then echo 'mise needs no stub' >&2; exit 1; fi
 # The prune helper runs in the same RUN as each apk transaction: base, daily
 # upgrade, Rust extras, and browser packages.
 if [ "$(grep -Fc '&& sh /usr/local/lib/harness-docker/prune-wolfi-image.sh' "$ROOT/Dockerfile")" -ne 4 ]; then echo 'prune helper must run in all four apk layers' >&2; exit 1; fi
@@ -507,5 +558,7 @@ awk '/^ENV PATH="\/usr\/local\/go\/bin/ {g=NR} /^ENV PATH="\$\{HOST_HOME\}\/.loc
 
 # Both off: nothing extra at all.
 assert_eq "$( (export HOST_HOME="$home" HOME="$home"; unset GO_VERSION RUST_VERSION GOPATH E2E_BROWSER_TOOLCHAIN; source "$ROOT/bin/lib/toolchains.sh"; toolchain_compose_yaml) )" '' 'both off emits nothing'
+# mise has no config or cache mount, so it adds no override either.
+assert_eq "$( (export HOST_HOME="$home" HOME="$home" MISE_VERSION=2026.12.10; unset GO_VERSION RUST_VERSION GOPATH E2E_BROWSER_TOOLCHAIN SLACKCLI_VERSION; source "$ROOT/bin/lib/toolchains.sh"; toolchain_compose_yaml) )" '' 'mise on adds no override'
 assert_eq "$( (export HOST_HOME="$home" HOME="$home" E2E_BROWSER_TOOLCHAIN=yes; unset GO_VERSION RUST_VERSION GOPATH; source "$ROOT/bin/lib/toolchains.sh"; toolchain_compose_yaml) )" "$(printf 'services:\n  harness:\n    environment:\n      PUPPETEER_SKIP_DOWNLOAD: \x27true\x27\n      PUPPETEER_EXECUTABLE_PATH: /usr/bin/chromium-browser\n      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: \x271\x27')" 'browser-only override is exactly the driver environment'
 echo 'toolchains: ok'

@@ -59,7 +59,15 @@ The image is based on Wolfi; `EXTRA_PACKAGES` uses Wolfi package names, which
 differ from Alpine's for several common tools (see
 [Package names](docs/migration.md#package-names)). The first build without
 `WOLFI_MIGRATION_DONE` set, fresh installs included, shows a one-time migration
-notice; set `WOLFI_MIGRATION_DONE=1` in `config/.env` to suppress it.
+notice; set `WOLFI_MIGRATION_DONE=1` in `config/.env` to suppress it. The image
+also carries `rsync`, `column`, time zone data, `kcat` (Kafka client), and
+`protoc` with the protobuf well-known type definitions. mise, which installs
+the tool versions a project pins, is optional and switched by `MISE_TOOL`
+(`yes`, `auto`, or `no`; default `auto`, which enables it when the host has
+`mise` in `PATH`); when it is on, the image installs the pinned stripped
+release, which adds about 150 MB; its installs last until the next rebuild, and
+project configurations are trusted only through `mise trust` or
+`MISE_TRUSTED_CONFIG_PATHS` (see [mise](docs/setup.md#mise)).
 
 The Go and Rust toolchains are optional and switched by `GO_TOOLCHAIN` and
 `RUST_TOOLCHAIN` (`yes`, `auto`, or `no`; default `auto`, which installs a
@@ -76,8 +84,9 @@ in `PATH` or a real `~/.config/slackcli` state directory); when it is on, the
 image installs the pinned official release and `~/.config/slackcli` is mounted
 read-write from the host. See
 [Language toolchains](docs/setup.md#language-toolchains),
-[Browser / E2E toolchain](docs/setup.md#browser--e2e-toolchain), and
-[Slack CLI tool](docs/setup.md#slack-cli-tool).
+[Browser / E2E toolchain](docs/setup.md#browser--e2e-toolchain),
+[Slack CLI tool](docs/setup.md#slack-cli-tool), and
+[mise](docs/setup.md#mise).
 
 ## Documentation
 

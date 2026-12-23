@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 
 # Language toolchains that the image can include (Go, Rust) plus the browser/E2E
-# toolchain and the Slack CLI tool. Go and Rust are switched by
+# toolchain and the Slack CLI and mise tools. Go and Rust are switched by
 # <NAME>_TOOLCHAIN=yes|auto|no (default auto) and resolved on the host before
 # the build into a <NAME>_VERSION build argument; an empty version means the
 # toolchain is not installed and the image gets stub commands instead. The
@@ -10,7 +10,11 @@
 # switched by SLACKCLI_TOOL=yes|auto|no (default auto) and resolved into a
 # SLACKCLI_VERSION build argument the same way: an empty version installs
 # nothing, and a set one installs the pinned release from the Dockerfile (the
-# image never runs a host slackcli binary; see toolchain_host_slackcli).
+# image never runs a host slackcli binary; see toolchain_host_slackcli). The
+# mise tool is switched by MISE_TOOL=yes|auto|no (default auto) and resolved
+# into a MISE_VERSION build argument the same way: an empty version installs
+# nothing, and a set one installs the pinned release from the Dockerfile (auto
+# follows a host mise on PATH; see toolchain_host_mise).
 # Sourced by harness-docker-ctrl, which runs under macOS bash 3.2: no
 # associative arrays, no case modification, no letter ranges.
 
@@ -19,6 +23,12 @@
 # so a version bump moves both in one commit; a mismatch fails the build at the
 # checksum check.
 TOOLCHAIN_SLACKCLI_VERSION=0.21.1
+
+# The mise release the image installs when the tool is on. The matching
+# per-architecture SHA-256 hashes live in the Dockerfile next to the download,
+# so a version bump moves both in one commit; a mismatch fails the build at the
+# checksum check.
+TOOLCHAIN_MISE_VERSION=2026.12.10
 
 TOOLCHAIN_GO_FALLBACK=go1.26.0
 TOOLCHAIN_GO_RE='^go[0-9]+\.[0-9]+(\.[0-9]+)?((rc|beta)[0-9]+)?$'
@@ -87,6 +97,12 @@ toolchain_host_slackcli() {
   [[ -s "${HOST_HOME:-${HOME:-}}/.config/slackcli/workspaces.json" ]]
 }
 
+# Whether the host wants mise: a mise in PATH. There is no config directory to
+# look for, because none is mounted for mise.
+toolchain_host_mise() {
+  command -v mise >/dev/null 2>&1
+}
+
 # Set TOOLCHAIN_RESULT to the version to install, or "" for not installed, and
 # TOOLCHAIN_NOTE to why a version is missing when it is not simply off.
 #   $1 label (Go|Rust)  $2 mode  $3 explicit pin  $4 host version  $5 latest-lookup function  $6 variable prefix (GO|RUST)
@@ -129,12 +145,14 @@ toolchain_resolve_one() {
   TOOLCHAIN_RESULT="$version"
 }
 
-# Validate and resolve both toolchains and the browser toolchain; exports
-# GO_TOOLCHAIN, RUST_TOOLCHAIN, GO_VERSION and RUST_VERSION (empty when off),
-# E2E_BROWSER_TOOLCHAIN (yes or no) and BROWSER_VERSION. With the browser
-# toolchain on, toolchain_compose_yaml adds the driver variables that point
-# Node browser drivers at the system Chromium to the container environment, so
-# a project's `npm install` does not download a duplicate browser. Fails when
+# Validate and resolve both toolchains, the browser toolchain and the Slack CLI
+# and mise tools; exports GO_TOOLCHAIN, RUST_TOOLCHAIN, GO_VERSION and
+# RUST_VERSION (empty when off), E2E_BROWSER_TOOLCHAIN (yes or no),
+# BROWSER_VERSION, SLACKCLI_TOOL, SLACKCLI_VERSION, MISE_TOOL and MISE_VERSION.
+# With the browser toolchain on, toolchain_compose_yaml adds the driver
+# variables that point Node browser drivers at the system Chromium to the
+# container environment, so a project's `npm install` does not download a
+# duplicate browser. Fails when
 # an EXTRA_* package list is set for a toolchain that is off.
 resolve_toolchains() {
   GO_TOOLCHAIN="${GO_TOOLCHAIN:-auto}"
@@ -175,6 +193,22 @@ resolve_toolchains() {
       SLACKCLI_VERSION=""
       SLACKCLI_NOTE="invalid mode" ;;
   esac
+  # The mise tool resolves like the Slack CLI tool: a pinned upstream release
+  # with no host version to mirror, so the resolved version is only that pin
+  # (on) or empty (off). auto reads the host only, never the network, so
+  # non-build commands resolve it too.
+  MISE_NOTE=""
+  MISE_TOOL="${MISE_TOOL:-auto}"
+  case "$MISE_TOOL" in
+    yes) MISE_VERSION="$TOOLCHAIN_MISE_VERSION" ;;
+    no) MISE_VERSION="" ;;
+    auto)
+      if toolchain_host_mise; then MISE_VERSION="$TOOLCHAIN_MISE_VERSION"; else MISE_VERSION=""; fi ;;
+    *)
+      if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then die "MISE_TOOL must be yes, auto, or no (got '$MISE_TOOL')"; fi
+      MISE_VERSION=""
+      MISE_NOTE="invalid mode" ;;
+  esac
   if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then
     [[ -n "$GO_VERSION" || -z "${EXTRA_GO_PACKAGES:-}" ]] \
       || die 'EXTRA_GO_PACKAGES is set but the Go toolchain is not installed; set GO_TOOLCHAIN=yes (or have Go on the host with auto), or unset EXTRA_GO_PACKAGES'
@@ -184,6 +218,7 @@ resolve_toolchains() {
   export GO_TOOLCHAIN RUST_TOOLCHAIN GO_VERSION RUST_VERSION
   export E2E_BROWSER_TOOLCHAIN BROWSER_VERSION
   export SLACKCLI_TOOL SLACKCLI_VERSION
+  export MISE_TOOL MISE_VERSION
 }
 
 toolchain_status_line() {
@@ -211,6 +246,7 @@ print_toolchain_summary() {
   toolchain_status_line Rust "$RUST_TOOLCHAIN" "$RUST_VERSION" "${RUST_NOTE:-}" | sed 's/^/  /'
   toolchain_status_line Browser "$E2E_BROWSER_TOOLCHAIN" "${BROWSER_VERSION:-}" "${BROWSER_NOTE:-}" | sed 's/^/  /'
   toolchain_status_line Slack "$SLACKCLI_TOOL" "${SLACKCLI_VERSION:-}" "${SLACKCLI_NOTE:-}" | sed 's/^/  /'
+  toolchain_status_line Mise "$MISE_TOOL" "${MISE_VERSION:-}" "${MISE_NOTE:-}" | sed 's/^/  /'
   local slackcli_mount
   slackcli_mount=$(toolchain_slackcli_mount_note)
   [[ -z "$slackcli_mount" ]] || printf '          %s\n' "$slackcli_mount"
@@ -299,10 +335,11 @@ toolchain_compose_yaml() {
       # the home directory, where the container user can create it.
       if [[ "$mirror_cargo" == true ]]; then
         # PATH is spelled out because a Compose environment cannot extend the
-        # image's PATH; it matches the image's order with this directory added
-        # after /usr/local/cargo/bin, so cargo install --root binaries resolve.
+        # image's PATH; it matches the image's order, mise shims included, with
+        # this directory added after /usr/local/cargo/bin, so cargo install
+        # --root binaries resolve.
         env+=$'\n      CARGO_HOME: '"'${cargo_home//$quote/$quote$quote}'"
-        env+=$'\n      PATH: '"'$HOST_HOME/.local/bin:/usr/local/custom-bin:/usr/local/go/bin:/usr/local/cargo/bin:${cargo_home//$quote/$quote$quote}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+        env+=$'\n      PATH: '"'$HOST_HOME/.local/bin:/usr/local/custom-bin:$HOST_HOME/.local/share/mise/shims:/usr/local/go/bin:/usr/local/cargo/bin:${cargo_home//$quote/$quote$quote}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
       fi
     fi
   fi

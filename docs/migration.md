@@ -71,7 +71,10 @@ packages such as `esbuild` (`rm -rf node_modules && npm install`), and remove Ru
 dead weight (`rm -rf target && cargo build`). A `slackcli` binary copied into
 `config/custom-bin` was musl-linked and no longer runs on the Wolfi/glibc image:
 delete it and enable the built-in tool instead with `SLACKCLI_TOOL=yes` in
-`config/.env`.
+`config/.env`. A `mise` binary copied into `config/custom-bin` can go the same
+way: remove it and turn on the image's optional mise tool with `MISE_TOOL=yes`
+in `config/.env` (it adds about 150 MB; `auto` follows a host `mise` in
+`PATH`).
 
 ## 1. Stop and back up
 

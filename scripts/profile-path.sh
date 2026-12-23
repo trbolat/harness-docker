@@ -14,6 +14,11 @@ case ":$PATH:" in
 esac
 
 case ":$PATH:" in
+  *:"$HOME"/.local/share/mise/shims:*) ;;
+  *) PATH="$HOME/.local/share/mise/shims:$PATH" ;;
+esac
+
+case ":$PATH:" in
   *:/usr/local/custom-bin:*) ;;
   *) PATH="/usr/local/custom-bin:$PATH" ;;
 esac

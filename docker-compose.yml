@@ -51,6 +51,7 @@ services:
         RUST_VERSION: ${RUST_VERSION:-}
         E2E_BROWSER_TOOLCHAIN: ${E2E_BROWSER_TOOLCHAIN:-}
         SLACKCLI_VERSION: ${SLACKCLI_VERSION:-}
+        MISE_VERSION: ${MISE_VERSION:-}
         CONTAINER_SHELL: ${CONTAINER_SHELL:-/bin/bash}
         EXTRA_PACKAGES: ${EXTRA_PACKAGES:-}
         EXTRA_GO_PACKAGES: ${EXTRA_GO_PACKAGES:-}
@@ -89,6 +90,11 @@ services:
       GIT_AUTH_TOKEN: ${GIT_AUTH_TOKEN:-}
       GOPRIVATE: ${GOPRIVATE:-}
       GONOSUMDB: ${GONOSUMDB:-}
+      # mise refuses a project's mise.toml until it is trusted, because the file
+      # can set environment variables and define tasks that run code. The image
+      # trusts nothing; this colon-separated list of directories, empty by
+      # default, trusts every config below them (see docs/setup.md).
+      MISE_TRUSTED_CONFIG_PATHS: ${MISE_TRUSTED_CONFIG_PATHS:-}
       GOPATH: ${HOST_HOME}/go
       HOST_USER: ${HOST_USER}
       HOST_HOME: ${HOST_HOME}

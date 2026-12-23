@@ -240,6 +240,17 @@ user's temporary files to sandbox processes.
   Chromium, only stop trusting a distrusted CA once
   their own release does; a rebuild picks up such a release when Wolfi or the
   harness publishes it.
+- `MISE_TRUSTED_CONFIG_PATHS` makes mise accept every configuration below the
+  listed directories without `mise trust`. Such a configuration can set
+  environment variables and define tasks that run code when a session runs
+  `mise run` or a shim, so a checkout cloned there is trusted as soon as it
+  lands. The default is empty, and the image trusts nothing.
+- mise is optional and switched by `MISE_TOOL` (`yes`, `auto`, or `no`;
+  default `auto`, which enables it when the host has `mise` in `PATH`); it
+  adds about 150 MB to the image when on, and `MISE_TOOL=no` leaves it out. It
+  downloads the tools a project pins from their upstream release sources at
+  run time. It verifies the checksums its backends know, but those downloads
+  are not reviewed image inputs.
 - With the browser toolchain on, Chromium in the sandbox must run with
   `--no-sandbox`: Docker's default seccomp profile blocks the unprivileged
   namespace calls Chromium's internal sandbox needs, and its SUID helper cannot
