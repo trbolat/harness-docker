@@ -92,7 +92,12 @@ stage falls back to a pinned release only when the manifest cannot be read (see
 [Antigravity CLI](agy.md)).
 
 `EXTRA_PACKAGES` takes Wolfi package names, which differ from Alpine's for
-several common tools (see [Migration](migration.md#package-names)).
+several common tools (see [Migration](migration.md#package-names)). The image's
+Python is 3.14. A project that pins another minor version adds
+`python-3.X-base` (for example `python-3.13-base`) to `EXTRA_PACKAGES`, which
+installs `/usr/bin/python3.X` beside it while `python3` stays 3.14, and `uv`
+finds it on `PATH` instead of downloading one. The `python-3.X` meta package
+does not install beside `python-3.14` because both claim `python3`.
 
 Extra package lists execute during image build and are trusted inputs. Review
 them as dependency changes before enabling them.

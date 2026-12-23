@@ -12,6 +12,8 @@ commands use Wolfi package names. Common differences from Alpine:
 | Alpine | Wolfi |
 | --- | --- |
 | `python3`, `python3-dev`, `py3-pip` | `python-3.14`, `python-3.14-dev`, `py3.14-pip` |
+| `py3-yaml` | `py3.14-pyyaml` |
+| `python3.X` (another minor version) | `python-3.X-base` |
 | `g++` | `gcc` (`gcc` provides the C++ driver) |
 | `github-cli` | `gh` |
 | `aws-cli` | `aws-cli-2` |
