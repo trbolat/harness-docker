@@ -439,13 +439,18 @@ commit and rebuilding.
   empty. The next `mise install` or `mise run` in a project downloads its tools
   again.
 - The shims directory is on `PATH` after `~/.local/bin`, `custom-bin` and a
-  directory holding the `git` and `docker` wrappers, so a pinned tool never
-  replaces those guards, and ahead of the image's other tools. Inside a project that pins a tool, its shim runs
+  directory holding the `git` and `docker` wrappers, so a shim does not
+  replace those guards, and ahead of the image's other tools. Inside a project that pins a tool, its shim runs
   the pinned version once installed; elsewhere it runs the next tool of that
   name on `PATH`, so the image's Terraform and Terragrunt stay the default, and
-  a tool the image lacks reports that no version is set.
-- mise refuses a project's configuration until it is trusted, because the file
-  can set environment variables and define tasks that run code. The image
+  a tool the image lacks reports that no version is set. In a project whose
+  configuration needs trust and has none, a shim skips that configuration
+  with a warning and also runs the next tool of that name
+  (`MISE_SHIMS_UNTRUSTED_CONFIG=skip`), so commands an agent starts there
+  without a terminal keep working.
+- mise refuses a project's configuration that sets environment variables,
+  hooks or settings until it is trusted, because those can run code; plain
+  tool versions and tasks load without trust. The image
   trusts nothing: run `mise trust` in the checkout, which records it until the
   next rebuild, or set `MISE_TRUSTED_CONFIG_PATHS` in `config/.env` to a
   colon-separated list of directories whose configurations are trusted, for

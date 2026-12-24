@@ -157,11 +157,16 @@ RUN test "$(npm root -g)" = /usr/local/lib/node_modules \
 # stay the default.
 ENV MISE_DATA_DIR="${HOST_HOME}/.local/share/mise"
 # The guard directory holds the git and docker wrappers again, ahead of the
-# shims, so a tool a project pins through mise can never stand in for them.
+# shims, so a shim for a tool a project pins through mise does not stand in for
+# them on a session's PATH (docs/security.md names what it does not cover).
 ENV PATH="${HOST_HOME}/.local/bin:/usr/local/custom-bin:/usr/local/lib/harness-docker/guard-bin:${MISE_DATA_DIR}/shims:${PATH}"
 # The image pins mise like the harnesses and a rebuild updates it, so
 # `mise self-update` is refused instead of replacing the pinned binary.
 ENV MISE_SELF_UPDATE_AVAILABLE=false
+# A shim in a project whose untrusted configuration it may not read skips that
+# configuration with a warning and runs the next tool of that name, instead of
+# failing every command an agent starts there without a terminal.
+ENV MISE_SHIMS_UNTRUSTED_CONFIG=skip
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 
 # ── Language toolchains ──────────────────────────────────────────

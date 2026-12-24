@@ -244,7 +244,16 @@ user's temporary files to sandbox processes.
   listed directories without `mise trust`. Such a configuration can set
   environment variables and define tasks that run code when a session runs
   `mise run` or a shim, so a checkout cloned there is trusted as soon as it
-  lands. The default is empty, and the image trusts nothing.
+  lands. The default is empty, and the image trusts nothing. Like the other
+  keys, a non-empty value exported in the shell that runs the controller wins
+  over `config/.env`, so a host mise user's own trust list reaches the sandbox
+  even when `config/.env` sets none.
+- The guard directory keeps the `git` and `docker` wrappers ahead of the mise
+  shims on a session's `PATH`, nothing more. `mise run` and `mise exec` put a
+  pinned tool's own directories first, so a project that pins `docker-cli`
+  reaches the unwrapped Docker CLI from a task (the filter and socket proxies
+  still apply), and a pinned tool named like a harness in `/usr/local/bin`
+  replaces it for sessions started in that checkout.
 - mise is optional and switched by `MISE_TOOL` (`yes`, `auto`, or `no`;
   default `auto`, which enables it when the host has `mise` in `PATH`); it
   adds about 150 MB to the image when on, and `MISE_TOOL=no` leaves it out. It

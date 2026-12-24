@@ -503,6 +503,7 @@ grep -Fq 'test "$(npm root -g)" = /usr/local/lib/node_modules' "$ROOT/Dockerfile
 grep -Fq "node -e 'require(\"typescript\")'" "$ROOT/Dockerfile"
 grep -Fq 'FROM base AS install-shellcheck' "$ROOT/Dockerfile"
 grep -Fq 'FROM base AS install-mise' "$ROOT/Dockerfile"
+grep -Fxq 'ENV MISE_SHIMS_UNTRUSTED_CONFIG=skip' "$ROOT/Dockerfile"
 grep -Fq 'FROM base AS install-cargo-deny' "$ROOT/Dockerfile"
 grep -Fq 'FROM base AS install-slackcli' "$ROOT/Dockerfile"
 grep -Fq 'ARG SHELLCHECK_VERSION=0.12.0' "$ROOT/Dockerfile"
