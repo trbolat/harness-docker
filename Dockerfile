@@ -562,6 +562,10 @@ ENV OPENCODE_DISABLE_AUTOUPDATE=1
 # under /usr/local/bin instead. From 1.6.3 the CLI honours 1 and on as well,
 # but exactly true disables it on every version that knows the variable.
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
+# File token storage keeps the CLI's login token in the mounted ~/.gemini
+# instead of an OS keyring, so a login made in the container survives
+# rebuilds (see docs/agy.md).
+ENV AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
 ENV UV_TOOL_DIR=/opt/uv-tools
 ENV UV_TOOL_BIN_DIR=/usr/local/bin
 ENV VIBE_ENABLE_SYSTEM_TRUST_STORE=true

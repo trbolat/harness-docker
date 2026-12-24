@@ -33,7 +33,16 @@ binary root-owned under `/usr/local/bin`, never in `$HOME/.local/bin`.
 ## Authentication
 
 Headless and interactive runs reuse cached credentials from the shared state
-directory. Authenticate once on the host:
+directory. The image sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so the CLI in
+the container keeps its login token in
+`~/.gemini/antigravity-cli/antigravity-oauth-token` instead of an OS keyring.
+A host CLI that keeps its login in an OS keyring (the macOS Keychain) leaves
+no token in `~/.gemini`, so its login is not shared with the container; log in
+once inside the container instead (`agy login --no-browser` from a container
+shell). The token file lands in the mounted `~/.gemini`, survives rebuilds,
+and, like the other harnesses' state, is readable by every process in the
+sandbox. A host whose CLI already stores the token in that file can
+authenticate on the host:
 
 - `agy login` opens a browser; `agy login --no-browser` prints a sign-in URL and
   accepts the authorization code on the terminal, which works over SSH; and
