@@ -156,7 +156,9 @@ RUN test "$(npm root -g)" = /usr/local/lib/node_modules \
 # shim runs the next one on PATH, so the image's own terraform and terragrunt
 # stay the default.
 ENV MISE_DATA_DIR="${HOST_HOME}/.local/share/mise"
-ENV PATH="${HOST_HOME}/.local/bin:/usr/local/custom-bin:${MISE_DATA_DIR}/shims:${PATH}"
+# The guard directory holds the git and docker wrappers again, ahead of the
+# shims, so a tool a project pins through mise can never stand in for them.
+ENV PATH="${HOST_HOME}/.local/bin:/usr/local/custom-bin:/usr/local/lib/harness-docker/guard-bin:${MISE_DATA_DIR}/shims:${PATH}"
 # The image pins mise like the harnesses and a rebuild updates it, so
 # `mise self-update` is refused instead of replacing the pinned binary.
 ENV MISE_SELF_UPDATE_AVAILABLE=false
@@ -775,6 +777,9 @@ RUN t=$(mktemp -d) \
  && rm -rf "$t" /root/.outside.git
 RUN chmod +x /usr/bin/git /usr/bin/docker /usr/local/bin/entrypoint.sh \
       /usr/local/bin/harness-session /etc/profile.d/harness-path.sh \
+    && mkdir -p /usr/local/lib/harness-docker/guard-bin \
+    && ln -sf /usr/bin/git /usr/local/lib/harness-docker/guard-bin/git \
+    && ln -sf /usr/bin/docker /usr/local/lib/harness-docker/guard-bin/docker \
     && ln -sf harness-session /usr/local/bin/claude-session \
     && ln -sf harness-session /usr/local/bin/codex-session \
     && ln -sf harness-session /usr/local/bin/pi-session \

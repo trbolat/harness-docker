@@ -459,8 +459,9 @@ for login in 'sh -l' 'bash -l'; do
 done
 out=$(env -i HOME="$TMP" sh -c '. "$1"; printf "%s\n" "$PATH"' x "$ROOT/scripts/profile-path.sh")
 [[ "$out" != *"$project/shims"* ]]
-# mise shims come after the user's own bin directories and ahead of the image's tools.
-[[ "$out" == "$TMP/.local/bin:/usr/local/custom-bin:$TMP/.local/share/mise/shims:/usr/local/cargo/bin:/usr/local/go/bin:"* ]]
+# mise shims come after the user's own bin directories and the git and docker
+# guards, and ahead of the image's tools.
+[[ "$out" == "$TMP/.local/bin:/usr/local/custom-bin:/usr/local/lib/harness-docker/guard-bin:$TMP/.local/share/mise/shims:/usr/local/cargo/bin:/usr/local/go/bin:"* ]]
 out=$(env -i PATH="/usr/bin:/bin:$TMP/session-bin" "$TMP/session-bin/claude-session" </dev/null)
 [[ "$out" == "/usr/bin:/bin:$TMP/session-bin"$'\nunset' ]]
 

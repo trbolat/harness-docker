@@ -413,8 +413,8 @@ switched in `config/.env`:
 | --- | --- | --- |
 | `MISE_TOOL` | `yes`, `auto`, `no` | `auto` |
 
-Any other value stops the controller with an error. The controller resolves the
-switch on the host before the build:
+Any other value stops a build with an error (`status` shows it as invalid). The
+controller resolves the switch on the host before the build:
 
 - `yes` always installs mise.
 - `auto` installs it when the host has `mise` in `PATH`, and not otherwise.
@@ -438,8 +438,9 @@ commit and rebuilding.
   sessions of one generation share them, and a rebuild or new generation starts
   empty. The next `mise install` or `mise run` in a project downloads its tools
   again.
-- The shims directory is on `PATH` after `~/.local/bin` and `custom-bin` and
-  ahead of the image's tools. Inside a project that pins a tool, its shim runs
+- The shims directory is on `PATH` after `~/.local/bin`, `custom-bin` and a
+  directory holding the `git` and `docker` wrappers, so a pinned tool never
+  replaces those guards, and ahead of the image's other tools. Inside a project that pins a tool, its shim runs
   the pinned version once installed; elsewhere it runs the next tool of that
   name on `PATH`, so the image's Terraform and Terragrunt stay the default, and
   a tool the image lacks reports that no version is set.

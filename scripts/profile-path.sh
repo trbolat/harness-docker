@@ -19,6 +19,11 @@ case ":$PATH:" in
 esac
 
 case ":$PATH:" in
+  *:/usr/local/lib/harness-docker/guard-bin:*) ;;
+  *) PATH="/usr/local/lib/harness-docker/guard-bin:$PATH" ;;
+esac
+
+case ":$PATH:" in
   *:/usr/local/custom-bin:*) ;;
   *) PATH="/usr/local/custom-bin:$PATH" ;;
 esac

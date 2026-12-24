@@ -376,7 +376,7 @@ grep -Fq "target: $TMP/cargo-custom/registry" <<< "$out"
 grep -Fq "target: $TMP/cargo-custom/git" <<< "$out"
 grep -Fq "CARGO_HOME: $TMP/cargo-custom" <<< "$out"
 grep -Fq "$TMP/cargo-custom/bin:" <<< "$out"   # PATH carries the mirrored cargo bin directory
-grep -Fxq "      PATH: $home/.local/bin:/usr/local/custom-bin:$home/.local/share/mise/shims:/usr/local/go/bin:/usr/local/cargo/bin:$TMP/cargo-custom/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" <<< "$out"
+grep -Fxq "      PATH: $home/.local/bin:/usr/local/custom-bin:/usr/local/lib/harness-docker/guard-bin:$home/.local/share/mise/shims:/usr/local/go/bin:/usr/local/cargo/bin:$TMP/cargo-custom/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" <<< "$out"
 # A failed cache directory creation skips that mount without losing the other.
 mkdir -p "$TMP/cargo-fail"
 printf 'file\n' > "$TMP/cargo-fail/registry"

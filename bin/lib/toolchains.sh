@@ -335,11 +335,12 @@ toolchain_compose_yaml() {
       # the home directory, where the container user can create it.
       if [[ "$mirror_cargo" == true ]]; then
         # PATH is spelled out because a Compose environment cannot extend the
-        # image's PATH; it matches the image's order, mise shims included, with
+        # image's PATH; it matches the image's order, the guard directory and mise
+        # shims included, with
         # this directory added after /usr/local/cargo/bin, so cargo install
         # --root binaries resolve.
         env+=$'\n      CARGO_HOME: '"'${cargo_home//$quote/$quote$quote}'"
-        env+=$'\n      PATH: '"'$HOST_HOME/.local/bin:/usr/local/custom-bin:$HOST_HOME/.local/share/mise/shims:/usr/local/go/bin:/usr/local/cargo/bin:${cargo_home//$quote/$quote$quote}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
+        env+=$'\n      PATH: '"'$HOST_HOME/.local/bin:/usr/local/custom-bin:/usr/local/lib/harness-docker/guard-bin:$HOST_HOME/.local/share/mise/shims:/usr/local/go/bin:/usr/local/cargo/bin:${cargo_home//$quote/$quote$quote}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'"
       fi
     fi
   fi
