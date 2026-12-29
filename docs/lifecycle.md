@@ -87,7 +87,14 @@ so teardown cannot hold the launcher open. TERM to exit takes about as long as
 the session needs to stop, well under 8 seconds even for a harness that ignores
 TERM. A session that is still starting is cancelled instead and exits before
 it starts the harness. The wrapper gives the session's processes up to 2
-seconds to exit on TERM before it kills those that remain. A launcher that is
+seconds to exit on TERM before it kills those that remain. The session's
+processes are those of the process group the wrapper leads. A TTY `docker exec`
+gives the wrapper a session of its own; a non-TTY one starts it in a group it
+shares with every other non-TTY exec in the container, so the wrapper first
+re-executes itself under `setsid` with the same PID. Stopping one session, by
+the launcher, its watchdog or the reaper, therefore never ends another
+session's processes. A process the harness moves into a group or session of its
+own (a daemon, a terminal multiplexer) is not reached. A launcher that is
 killed outright, or whose host goes away, is cleaned up by its watchdog instead,
 within one 15-second heartbeat.
 

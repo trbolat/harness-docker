@@ -969,6 +969,64 @@ if [[ -d /proc/self ]]; then
   unset token_override
 fi
 
+# A HUP to one session's wrapper ends that session only, whoever sends it (the
+# launcher's stop, its watchdog, the reaper of stale sessions). A non-TTY
+# `docker exec` starts every wrapper in one process group that none of them
+# leads; a TTY one starts each wrapper in a session of its own. The python
+# starter recreates both, then exits, so nothing of this suite shares the
+# wrappers' group. A host without setsid(1) gets a stand-in with its semantics
+# for the wrapper's own re-exec.
+mkdir -p "$TMP/setsid-bin"
+if ! command -v setsid >/dev/null 2>&1; then
+  cat > "$TMP/setsid-bin/setsid" <<'EOF'
+#!/usr/bin/env python3
+import os, sys
+os.setsid()
+os.execvp(sys.argv[1], sys.argv[1:])
+EOF
+  chmod +x "$TMP/setsid-bin/setsid"
+fi
+start_two_sessions() {
+  local layout="$1" first="$2" second="$3" sid
+  for sid in "$first" "$second"; do
+    rm -f "$TMP/pids/claude-session-$sid.pid" "$TMP/tool-$sid.pid"
+  done
+  env PATH="$TMP/setsid-bin:$PATH" python3 -c '
+import os, sys
+layout, wrapper, pid_dir = sys.argv[1:4]
+if os.fork() != 0:
+    os.wait()
+    sys.exit(0)
+if layout == "shared":
+    os.setsid()
+for sid in sys.argv[4:]:
+    if os.fork() == 0:
+        if layout == "own":
+            os.setsid()
+        os.environ["CLAUDE_SESSION_ID"] = sid
+        os.environ["HARNESS_DOCKER_RUN_COMMAND"] = "sleep 3001 & echo $! > " + pid_dir + "/tool-" + sid + ".pid; wait"
+        os.execv(wrapper, [wrapper])
+' "$layout" "$TMP/session-bin/claude-session" "$TMP" "$first" "$second" </dev/null >/dev/null 2>&1
+  for sid in "$first" "$second"; do
+    wait_for "[[ -s '$TMP/pids/claude-session-$sid.pid' && -s '$TMP/tool-$sid.pid' ]]"
+    cleanup_pids+=("$(cat "$TMP/pids/claude-session-$sid.pid")" "$(cat "$TMP/tool-$sid.pid")")
+  done
+}
+for layout in shared own; do
+  case_begin "A HUP to one of two sessions (wrapper group: $layout) leaves the other running"
+  first="hup-a-$layout-$$" second="hup-b-$layout-$$"
+  start_two_sessions "$layout" "$first" "$second"
+  first_wrapper=$(cat "$TMP/pids/claude-session-$first.pid") first_tool=$(cat "$TMP/tool-$first.pid")
+  second_wrapper=$(cat "$TMP/pids/claude-session-$second.pid") second_tool=$(cat "$TMP/tool-$second.pid")
+  kill -HUP "$first_wrapper"
+  # The wrapper signals its group last, so once it is gone every signal it sent has landed.
+  wait_for "! running $first_wrapper && ! running $first_tool"
+  running "$second_wrapper" && running "$second_tool" \
+    || { echo "$layout: a HUP to one session also ended the other" >&2; exit 1; }
+  kill -HUP "$second_wrapper"
+  wait_for "! running $second_wrapper && ! running $second_tool"
+done
+
 case_begin "The probe tells a supervisor that this launcher stops its session on a signal"
 # The probe tells a supervisor that this launcher stops its session on a signal.
 features_file="$TMP/features"

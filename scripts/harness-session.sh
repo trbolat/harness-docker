@@ -1,7 +1,9 @@
 #!/bin/sh
 # Wrapper that keeps a supervising shell alive around a coding-agent harness
-# so host-side cleanup can always deliver SIGHUP to a process group owned
-# inside the container, including non-TTY callers such as automation/IDE wrappers.
+# so host-side cleanup can always deliver SIGHUP to it, including non-TTY
+# callers such as automation/IDE wrappers. The shell leads a process group of
+# its own that holds the harness and its children, so ending the session ends
+# exactly that group and never another session's processes.
 
 SESSION_COMMAND=$(basename "$0")
 HARNESS=${SESSION_COMMAND%-session}
@@ -13,6 +15,29 @@ case "$HARNESS" in
         exit 64
         ;;
 esac
+
+# `docker exec -t` makes this shell the leader of its own session, but a
+# non-TTY `docker exec` leaves it in one process group shared by every other
+# non-TTY exec in the container, so the cleanup below, which signals this
+# shell's group, would end all of those sessions too. Such a shell re-executes
+# itself under setsid first. setsid forks only when its caller already leads a
+# group, which this shell does not, so the PID stays the one the launcher and
+# the pidfile know. A host without /proc (a test on a macOS host) asks ps.
+shell_process_group() {
+    if [ -r "/proc/$$/stat" ]; then
+        read -r stat < "/proc/$$/stat"
+        # The command name can contain spaces and parentheses; the group is
+        # the third field after its last ")".
+        # shellcheck disable=SC2086
+        set -- ${stat##*") "}
+        echo "$3"
+        return
+    fi
+    ps -o pgid= -p "$$" | tr -d ' '
+}
+if [ "$(shell_process_group)" != "$$" ]; then
+    exec setsid "$0" "$@"
+fi
 
 # `docker exec` starts processes with umask 000, unlike the container's own
 # init (022), so without this every file a session writes into the mounted
@@ -45,7 +70,7 @@ fi
 HARNESS_PID=""
 
 # True while a process other than this shell is left in its process group,
-# which `docker exec` made its own. A zombie no longer runs anything. Called
+# which this shell leads (see the setsid step above). A zombie no longer runs anything. Called
 # from cleanup only. The container has /proc; a host without it (a test on a
 # macOS host) falls back to ps, and to the harness process alone when even
 # ps cannot report process groups.
