@@ -31,6 +31,7 @@ restore() {
 trap restore EXIT
 mkdir -p "$TMP/bin" "$TMP/session-bin" "$TMP/pids" "$TMP/work/project"; printf 'manual\n' > "$POINTER"
 ln -s "$ROOT/scripts/harness-session.sh" "$TMP/session-bin/claude-session"
+source "$SOURCE_ROOT/test/setsid-stand-in.sh"; provide_setsid "$TMP/session-bin"
 
 cat > "$TMP/bin/docker" <<'EOF'
 #!/bin/bash
@@ -974,24 +975,13 @@ fi
 # `docker exec` starts every wrapper in one process group that none of them
 # leads; a TTY one starts each wrapper in a session of its own. The python
 # starter recreates both, then exits, so nothing of this suite shares the
-# wrappers' group. A host without setsid(1) gets a stand-in with its semantics
-# for the wrapper's own re-exec.
-mkdir -p "$TMP/setsid-bin"
-if ! command -v setsid >/dev/null 2>&1; then
-  cat > "$TMP/setsid-bin/setsid" <<'EOF'
-#!/usr/bin/env python3
-import os, sys
-os.setsid()
-os.execvp(sys.argv[1], sys.argv[1:])
-EOF
-  chmod +x "$TMP/setsid-bin/setsid"
-fi
+# wrappers' group.
 start_two_sessions() {
   local layout="$1" first="$2" second="$3" sid
   for sid in "$first" "$second"; do
     rm -f "$TMP/pids/claude-session-$sid.pid" "$TMP/tool-$sid.pid"
   done
-  env PATH="$TMP/setsid-bin:$PATH" python3 -c '
+  python3 -c '
 import os, sys
 layout, wrapper, pid_dir = sys.argv[1:4]
 if os.fork() != 0:

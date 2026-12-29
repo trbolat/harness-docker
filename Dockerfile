@@ -91,7 +91,7 @@ RUN apk add --no-cache \
     && sh /usr/local/lib/harness-docker/prune-wolfi-image.sh
 
 RUN docker compose version && docker buildx version
-RUN for c in git make bash curl jq kcat column protoc rg fd gpg gpg2 gpg-agent gpgconf ssh ssh-add ssh-agent scp sftp ssh-keygen ssh-keyscan pdftotext ps sudo gcc g++ cc file dash elvish fish nu zsh unzip patch wget nc ip ifconfig nslookup dig ldd getent getconf pinentry fc-list zstd htop vim nano strace rsync sqlite3 envsubst gh glab useradd node npm docker gosu python3 pip3 socat aws; do command -v "$c" >/dev/null || { echo "missing $c"; exit 1; }; done
+RUN for c in git make bash curl jq kcat column protoc rg fd gpg gpg2 gpg-agent gpgconf ssh ssh-add ssh-agent scp sftp ssh-keygen ssh-keyscan pdftotext ps setsid sudo gcc g++ cc file dash elvish fish nu zsh unzip patch wget nc ip ifconfig nslookup dig ldd getent getconf pinentry fc-list zstd htop vim nano strace rsync sqlite3 envsubst gh glab useradd node npm docker gosu python3 pip3 socat aws; do command -v "$c" >/dev/null || { echo "missing $c"; exit 1; }; done
 RUN test -f /usr/share/zoneinfo/Europe/Prague
 
 # ── Extra user-specified packages (no Dockerfile edit needed) ────────

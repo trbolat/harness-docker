@@ -35,7 +35,14 @@ shell_process_group() {
     fi
     ps -o pgid= -p "$$" | tr -d ' '
 }
-if [ "$(shell_process_group)" != "$$" ]; then
+# A group that cannot be read fails the session rather than re-executing
+# forever: the re-executed shell would ask again and get the same answer.
+SHELL_GROUP=$(shell_process_group)
+if [ -z "$SHELL_GROUP" ]; then
+    echo "$SESSION_COMMAND: cannot read this shell's process group" >&2
+    exit 70
+fi
+if [ "$SHELL_GROUP" != "$$" ]; then
     exec setsid "$0" "$@"
 fi
 
@@ -70,8 +77,8 @@ fi
 HARNESS_PID=""
 
 # True while a process other than this shell is left in its process group,
-# which this shell leads (see the setsid step above). A zombie no longer runs anything. Called
-# from cleanup only. The container has /proc; a host without it (a test on a
+# which this shell leads (see the setsid step above). A zombie no longer runs
+# anything. Called from cleanup only. The container has /proc; a host without it (a test on a
 # macOS host) falls back to ps, and to the harness process alone when even
 # ps cannot report process groups.
 # shellcheck disable=SC2329

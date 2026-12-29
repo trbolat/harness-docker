@@ -6,6 +6,7 @@ trap 'rc=$?; echo "test-launchers failed at line $LINENO: $BASH_COMMAND (status 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_CODE_ROOT="$ROOT"
 source "$ROOT/test/bounded-wait.sh"
+source "$ROOT/test/setsid-stand-in.sh"
 TMP=$(mktemp -d); source "$ROOT/test/fixture-root.sh"; make_fixture_root
 POINTER="$ROOT/config/.current-generation"
 ENV_FILE="$ROOT/config/.env"
@@ -419,6 +420,7 @@ if (cd "$project"; HARNESS_DOCKER_FORWARD_ENV=PATH "$ROOT/bin/claude-docker" --v
 # The session wrapper puts it first on PATH last, whatever PATH was, for a harness and for a command.
 mkdir -p "$TMP/session-bin" "$project/shims"
 ln -sf "$ROOT/scripts/harness-session.sh" "$TMP/session-bin/claude-session"
+provide_setsid "$TMP/session-bin"
 printf '#!/bin/sh\nprintf "%%s\\n" "$PATH" "${HARNESS_DOCKER_PATH_PREPEND-unset}"\n' > "$TMP/session-bin/claude"; chmod +x "$TMP/session-bin/claude"
 out=$(env -i PATH="/usr/bin:/bin:$TMP/session-bin" HARNESS_DOCKER_PATH_PREPEND="$project/shims" "$TMP/session-bin/claude-session" </dev/null)
 [[ "$out" == "$project/shims:/usr/bin:/bin:$TMP/session-bin"$'\n'"$project/shims" ]]
