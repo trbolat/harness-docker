@@ -8,7 +8,9 @@ FROM cgr.dev/chainguard/wolfi-base@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7
 # Wolfi has no shellcheck or cargo-deny packages (both install from pinned
 # upstream release stages below); it also has no loksh, mksh, oksh, tcsh, csh or
 # yash packages, so those shells are not installed. gcc provides g++ and
-# python-3.14 pins the interpreter to the 3.14 ABI. Wolfi's gnupg package is an
+# python-3.14 pins the interpreter to the 3.14 ABI; Pillow and zstandard are
+# its image and zstd modules, while pypdf has no Wolfi package and installs
+# from its pinned PyPI wheel below. Wolfi's gnupg package is an
 # empty meta package: install gpg, gpg-agent and their gnupg-gpgconf dependency
 # directly. openssh-client has no ssh-keygen or ssh-keyscan on Wolfi; those are
 # separate packages. Wolfi does not pull tzdata in transitively; install it so
@@ -85,13 +87,29 @@ RUN apk add --no-cache \
     python-3.14 \
     python-3.14-dev \
     py3.14-pip \
+    py3.14-pillow \
+    py3.14-zstandard \
     socat \
     aws-cli-2 \
     docker-cli-buildx \
     && sh /usr/local/lib/harness-docker/prune-wolfi-image.sh
 
+# pypdf has no Wolfi package, so it installs from its pinned PyPI wheel. The
+# version ARG and the SHA-256 beside the download move together in one commit;
+# the filename keeps the version so a bumped pin fails until both move. The
+# wheel has no runtime dependencies on Python 3.14, so pip resolves none.
+ARG PYPDF_VERSION=7.4.2
+RUN set -eu; \
+    wheel="/tmp/pypdf-${PYPDF_VERSION}-py3-none-any.whl"; \
+    curl -fsSL -o "$wheel" \
+      "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-${PYPDF_VERSION}-py3-none-any.whl"; \
+    printf '%s  %s\n' '50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7' "$wheel" | sha256sum -c -; \
+    pip3 install --no-cache-dir --no-deps "$wheel"; \
+    rm -f "$wheel"
+
 RUN docker compose version && docker buildx version
 RUN for c in git make bash curl jq kcat column protoc rg fd gpg gpg2 gpg-agent gpgconf ssh ssh-add ssh-agent scp sftp ssh-keygen ssh-keyscan pdftotext ps sudo gcc g++ cc file dash elvish fish nu zsh unzip patch wget nc ip ifconfig nslookup dig ldd getent getconf pinentry fc-list zstd htop vim nano strace rsync sqlite3 envsubst gh glab useradd node npm docker gosu python3 pip3 socat aws setsid; do command -v "$c" >/dev/null || { echo "missing $c"; exit 1; }; done
+RUN python3 -c 'import PIL, zstandard, pypdf'
 RUN test -f /usr/share/zoneinfo/Europe/Prague
 
 # ── Extra user-specified packages (no Dockerfile edit needed) ────────
