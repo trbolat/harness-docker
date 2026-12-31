@@ -1,6 +1,8 @@
 services:
   socket-proxy:
     image: wollomatic/socket-proxy:1
+    labels:
+      harness-docker.namespace-join: refused
     command:
       - '-listenip=0.0.0.0'
       - '-allowfrom=filter-proxy'
@@ -24,6 +26,8 @@ services:
   filter-proxy:
     build:
       context: ./docker-filter-proxy
+    labels:
+      harness-docker.namespace-join: refused
     environment:
       DOCKER_FILTER_UPSTREAM: http://socket-proxy:2375
       DOCKER_FILTER_LISTEN: 0.0.0.0:2375

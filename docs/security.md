@@ -14,8 +14,11 @@ The initial defense-in-depth helpers are:
   `no-new-privileges` (inline seccomp profiles included), capabilities outside
   the allowlist of Docker's default set plus `IPC_LOCK` and `SYS_NICE` (`ALL` is
   refused and a leading `CAP_` prefix is accepted), host cgroup and UTS
-  namespaces, device cgroup rules, and device requests. It receives the same
-  `ALLOWED_BIND_MOUNTS` value as the socket proxy and names a refused bind
+  namespaces, device cgroup rules, and device requests. It also refuses a
+  container that would join the network, PID or IPC namespace of the harness's
+  own proxy containers, which carry the `harness-docker.namespace-join=refused`
+  label, and fails closed when it cannot inspect the target. It receives the
+  same `ALLOWED_BIND_MOUNTS` value as the socket proxy and names a refused bind
   source in its 403 response, which the socket proxy rejects with a bare
   `Forbidden`; the check mirrors the socket proxy's rule, which stays
   authoritative;

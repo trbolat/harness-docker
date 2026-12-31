@@ -386,6 +386,123 @@ func TestContainerCreate_AllowedBaseline_Forwarded(t *testing.T) {
 	}
 }
 
+type inspectResponse struct {
+	status int
+	body   string
+}
+
+func newInspectUpstream(responses map[string]inspectResponse) (*httptest.Server, *[]capturedRequest) {
+	var requests []capturedRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		requests = append(requests, capturedRequest{
+			method: r.Method,
+			path:   r.URL.Path,
+			body:   body,
+		})
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		response, ok := responses[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(response.status)
+		_, _ = io.WriteString(w, response.body)
+	}))
+	return server, &requests
+}
+
+func TestContainerCreate_NamespaceJoin(t *testing.T) {
+	tests := []struct {
+		name        string
+		hostConfig  string
+		inspect     map[string]inspectResponse
+		wantCode    int
+		wantBody    string
+		wantForward bool
+	}{
+		{
+			name:       "network mode joins labeled proxy",
+			hostConfig: `{"NetworkMode":"container:filter-proxy"}`,
+			inspect: map[string]inspectResponse{
+				"/containers/filter-proxy/json": {status: http.StatusOK, body: `{"Config":{"Labels":{"harness-docker.namespace-join":"refused"}}}`},
+			},
+			wantCode: http.StatusForbidden,
+			wantBody: "joining the namespaces of the harness proxy container filter-proxy is not allowed",
+		},
+		{
+			name:       "pid mode joins labeled proxy",
+			hostConfig: `{"PidMode":"container:socket-proxy"}`,
+			inspect: map[string]inspectResponse{
+				"/containers/socket-proxy/json": {status: http.StatusOK, body: `{"Config":{"Labels":{"harness-docker.namespace-join":"refused"}}}`},
+			},
+			wantCode: http.StatusForbidden,
+			wantBody: "joining the namespaces of the harness proxy container socket-proxy is not allowed",
+		},
+		{
+			name:       "sibling without label allowed",
+			hostConfig: `{"NetworkMode":"container:sibling"}`,
+			inspect: map[string]inspectResponse{
+				"/containers/sibling/json": {status: http.StatusOK, body: `{"Config":{"Labels":{}}}`},
+			},
+			wantCode:    http.StatusOK,
+			wantForward: true,
+		},
+		{
+			name:       "inspect not found fails closed",
+			hostConfig: `{"PidMode":"container:missing"}`,
+			inspect:    map[string]inspectResponse{},
+			wantCode:   http.StatusForbidden,
+			wantBody:   "cannot inspect container missing for namespace sharing: status 404",
+		},
+		{
+			name:       "inspect server error fails closed",
+			hostConfig: `{"IpcMode":"container:broken"}`,
+			inspect: map[string]inspectResponse{
+				"/containers/broken/json": {status: http.StatusInternalServerError, body: `{}`},
+			},
+			wantCode: http.StatusForbidden,
+			wantBody: "cannot inspect container broken for namespace sharing: status 500",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream, requests := newInspectUpstream(tc.inspect)
+			defer upstream.Close()
+			handler := newTestHandler(t, upstream.URL)
+
+			body := `{"HostConfig":` + tc.hostConfig + `}`
+			req := httptest.NewRequest("POST", "/v1.41/containers/create", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d body=%q", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			forwarded := false
+			for _, forwardedReq := range *requests {
+				if forwardedReq.method == http.MethodPost && forwardedReq.path == "/v1.41/containers/create" {
+					forwarded = true
+					if string(forwardedReq.body) != body {
+						t.Errorf("forwarded body changed: %s", forwardedReq.body)
+					}
+				}
+			}
+			if forwarded != tc.wantForward {
+				t.Errorf("create forwarded = %v, want %v", forwarded, tc.wantForward)
+			}
+			if tc.wantBody != "" && !strings.Contains(rec.Body.String(), tc.wantBody) {
+				t.Errorf("body %q does not contain %q", rec.Body.String(), tc.wantBody)
+			}
+		})
+	}
+}
+
 // Existing behavior regression: safe body forwarded upstream.
 func TestContainerCreate_Safe_Forwarded(t *testing.T) {
 	var captured capturedRequest

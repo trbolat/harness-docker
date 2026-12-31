@@ -13,12 +13,22 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 )
 
 // maxCreateBodyBytes caps the body size for /containers/create. Legitimate
 // requests are well under this; the cap prevents an attacker from streaming
 // a body so large that we either OOM or skip parsing.
 const maxCreateBodyBytes = 1 << 20 // 1 MiB
+
+const (
+	namespaceJoinLabel   = "harness-docker.namespace-join"
+	namespaceJoinRefused = "refused"
+)
+
+// inspectTimeout bounds the container-inspect lookup that checks namespace
+// sharing so a slow or unresponsive upstream cannot stall a create.
+const inspectTimeout = 5 * time.Second
 
 type Mount struct {
 	Type   string `json:"Type"`
@@ -117,6 +127,49 @@ func checkHostConfig(hc HostConfig) string {
 	}
 	if len(hc.DeviceRequests) > 0 {
 		return "device requests are not allowed"
+	}
+	return ""
+}
+
+type containerInspect struct {
+	Config struct {
+		Labels map[string]string `json:"Labels"`
+	} `json:"Config"`
+}
+
+// checkNamespaceJoin refuses a create that would share the network, PID or
+// IPC namespace of a harness proxy container. The proxies are marked with a
+// label so every generation's proxies are covered regardless of names. A
+// failed or unreadable inspect fails closed.
+func checkNamespaceJoin(hc HostConfig, upstream *url.URL, client *http.Client) string {
+	for _, mode := range []string{hc.NetworkMode, hc.PidMode, hc.IpcMode} {
+		target, joins := strings.CutPrefix(mode, "container:")
+		if !joins {
+			continue
+		}
+		if reason := inspectNamespaceJoin(target, upstream, client); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
+func inspectNamespaceJoin(target string, upstream *url.URL, client *http.Client) string {
+	inspectURL := strings.TrimSuffix(upstream.String(), "/") + "/containers/" + url.PathEscape(target) + "/json"
+	resp, err := client.Get(inspectURL)
+	if err != nil {
+		return fmt.Sprintf("cannot inspect container %s for namespace sharing: %v", target, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Sprintf("cannot inspect container %s for namespace sharing: status %d", target, resp.StatusCode)
+	}
+	var inspected containerInspect
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxCreateBodyBytes)).Decode(&inspected); err != nil {
+		return fmt.Sprintf("cannot inspect container %s for namespace sharing: %v", target, err)
+	}
+	if inspected.Config.Labels[namespaceJoinLabel] == namespaceJoinRefused {
+		return fmt.Sprintf("joining the namespaces of the harness proxy container %s is not allowed", target)
 	}
 	return ""
 }
@@ -286,6 +339,7 @@ func isNetworkMutation(path string) bool {
 
 func newProxyHandler(target *url.URL, allowedBinds []string) http.Handler {
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	inspectClient := &http.Client{Timeout: inspectTimeout}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// ServeMux redirects most dot/double-slash paths, but an encoded slash
@@ -343,6 +397,11 @@ func newProxyHandler(target *url.URL, allowedBinds []string) http.Handler {
 				return
 			}
 			if reason := checkHostConfig(req.HostConfig); reason != "" {
+				log.Printf("BLOCKED container create: %s", reason)
+				http.Error(w, fmt.Sprintf("Forbidden: %s", reason), http.StatusForbidden)
+				return
+			}
+			if reason := checkNamespaceJoin(req.HostConfig, target, inspectClient); reason != "" {
 				log.Printf("BLOCKED container create: %s", reason)
 				http.Error(w, fmt.Sprintf("Forbidden: %s", reason), http.StatusForbidden)
 				return

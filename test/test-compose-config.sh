@@ -17,6 +17,8 @@ for files in '-f docker-compose.yml' '-f docker-compose.yml -f config/docker-com
   sed -n '/^  filter-proxy:/,/^  harness:/p' "$TMP/out" | grep -q '^    tmpfs:$'
   sed -n '/^  socket-proxy:/,/^networks:/p' "$TMP/out" | grep -q '^    read_only: true$'
   sed -n '/^  socket-proxy:/,/^networks:/p' "$TMP/out" | grep -q '^    tmpfs:$'
+  sed -n '/^  filter-proxy:/,/^  harness:/p' "$TMP/out" | grep -q '^      harness-docker.namespace-join: refused$'
+  sed -n '/^  socket-proxy:/,/^networks:/p' "$TMP/out" | grep -q '^      harness-docker.namespace-join: refused$'
   for path in "$home/.claude" "$home/.codex" "$home/.pi/agent" "$home/.vibe" "$home/.config/opencode" "$home/.local/share/opencode" "$home/.gemini" "$ROOT/gpg-keys" "$ROOT/config/harness-notifier" "$ROOT/config/custom-bin"; do grep -Fq "source: $path" "$TMP/out"; done
   for key in DOCKER_HOST GOCACHE GO_CACHE_CAP_GB GITHUB_TOKEN GITLAB_TOKEN OPENAI_API_KEY ANTHROPIC_API_KEY MISTRAL_API_KEY GEMINI_API_KEY CLAUDE_CONFIG_DIR CODEX_HOME PI_CODING_AGENT_DIR VIBE_HOME AWS_AI_PROXY_ENABLED; do grep -q "^      $key:" "$TMP/out"; done
   for key in OPENCODE_CONFIG_DIR XDG_CONFIG_HOME XDG_DATA_HOME; do if grep -q "^      $key:" "$TMP/out"; then exit 1; fi; done
