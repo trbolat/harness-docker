@@ -224,6 +224,168 @@ func TestContainerCreate_Privileged_Blocked(t *testing.T) {
 	}
 }
 
+func TestContainerCreate_UnsafeOptions_Blocked(t *testing.T) {
+	tests := []struct {
+		name          string
+		hostConfig    string
+		wantForbidden string
+	}{
+		{
+			name:          "empty masked paths",
+			hostConfig:    `{"MaskedPaths":[]}`,
+			wantForbidden: "custom masked paths are not allowed",
+		},
+		{
+			name:          "empty read-only paths",
+			hostConfig:    `{"ReadonlyPaths":[]}`,
+			wantForbidden: "custom read-only paths are not allowed",
+		},
+		{
+			name:          "shortened masked paths",
+			hostConfig:    `{"MaskedPaths":["/proc/kcore"]}`,
+			wantForbidden: "custom masked paths are not allowed",
+		},
+		{
+			name:          "inline seccomp allow",
+			hostConfig:    `{"SecurityOpt":["seccomp={\"defaultAction\":\"SCMP_ACT_ALLOW\"}"]}`,
+			wantForbidden: `security option "seccomp={\"defaultAction\":\"SCMP_ACT_ALLOW\"}" is not allowed`,
+		},
+		{
+			name:          "inline seccomp errno",
+			hostConfig:    `{"SecurityOpt":["seccomp={\"defaultAction\":\"SCMP_ACT_ERRNO\"}"]}`,
+			wantForbidden: `security option "seccomp={\"defaultAction\":\"SCMP_ACT_ERRNO\"}" is not allowed`,
+		},
+		{
+			name:          "seccomp unconfined equals",
+			hostConfig:    `{"SecurityOpt":["seccomp=unconfined"]}`,
+			wantForbidden: `security option "seccomp=unconfined" is not allowed`,
+		},
+		{
+			name:          "seccomp unconfined colon",
+			hostConfig:    `{"SecurityOpt":["seccomp:unconfined"]}`,
+			wantForbidden: `security option "seccomp:unconfined" is not allowed`,
+		},
+		{
+			name:          "apparmor unconfined",
+			hostConfig:    `{"SecurityOpt":["apparmor=unconfined"]}`,
+			wantForbidden: `security option "apparmor=unconfined" is not allowed`,
+		},
+		{
+			name:          "label disable",
+			hostConfig:    `{"SecurityOpt":["label=disable"]}`,
+			wantForbidden: `security option "label=disable" is not allowed`,
+		},
+		{
+			name:          "writable cgroups",
+			hostConfig:    `{"SecurityOpt":["writable-cgroups=true"]}`,
+			wantForbidden: `security option "writable-cgroups=true" is not allowed`,
+		},
+		{
+			name:          "no new privileges false",
+			hostConfig:    `{"SecurityOpt":["no-new-privileges=false"]}`,
+			wantForbidden: `security option "no-new-privileges=false" is not allowed`,
+		},
+		{
+			name:          "capability ALL",
+			hostConfig:    `{"CapAdd":["ALL"]}`,
+			wantForbidden: "capability ALL is not allowed",
+		},
+		{
+			name:          "capability all lower case",
+			hostConfig:    `{"CapAdd":["all"]}`,
+			wantForbidden: "capability all is not allowed",
+		},
+		{
+			name:          "capability with CAP_ prefix",
+			hostConfig:    `{"CapAdd":["CAP_SYS_ADMIN"]}`,
+			wantForbidden: "capability CAP_SYS_ADMIN is not allowed",
+		},
+		{
+			name:          "capability bare SYS_ADMIN",
+			hostConfig:    `{"CapAdd":["SYS_ADMIN"]}`,
+			wantForbidden: "capability SYS_ADMIN is not allowed",
+		},
+		{
+			name:          "capability SYS_TIME",
+			hostConfig:    `{"CapAdd":["SYS_TIME"]}`,
+			wantForbidden: "capability SYS_TIME is not allowed",
+		},
+		{
+			name:          "capability BPF",
+			hostConfig:    `{"CapAdd":["BPF"]}`,
+			wantForbidden: "capability BPF is not allowed",
+		},
+		{
+			name:          "host cgroup namespace",
+			hostConfig:    `{"CgroupnsMode":"host"}`,
+			wantForbidden: "host cgroup namespace mode is not allowed",
+		},
+		{
+			name:          "host UTS namespace",
+			hostConfig:    `{"UTSMode":"host"}`,
+			wantForbidden: "host UTS namespace mode is not allowed",
+		},
+		{
+			name:          "device cgroup rules",
+			hostConfig:    `{"DeviceCgroupRules":["b *:* rwm"]}`,
+			wantForbidden: "device cgroup rules are not allowed",
+		},
+		{
+			name:          "device requests",
+			hostConfig:    `{"DeviceRequests":[{"Driver":"nvidia","Count":1,"Capabilities":[["gpu"]]}]}`,
+			wantForbidden: "device requests are not allowed",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured capturedRequest
+			upstream := newCapturedUpstream(&captured)
+			defer upstream.Close()
+			handler := newTestHandler(t, upstream.URL)
+
+			body := `{"HostConfig":` + tc.hostConfig + `}`
+			req := httptest.NewRequest("POST", "/v1.41/containers/create", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("expected 403, got %d body=%q", rec.Code, rec.Body.String())
+			}
+			if captured.method != "" {
+				t.Errorf("upstream should not be called, got %s %s", captured.method, captured.path)
+			}
+			if !strings.Contains(rec.Body.String(), tc.wantForbidden) {
+				t.Errorf("body %q does not contain %q", rec.Body.String(), tc.wantForbidden)
+			}
+		})
+	}
+}
+
+func TestContainerCreate_AllowedBaseline_Forwarded(t *testing.T) {
+	var captured capturedRequest
+	upstream := newCapturedUpstream(&captured)
+	defer upstream.Close()
+	handler := newTestHandler(t, upstream.URL)
+
+	body := `{"HostConfig":{"MaskedPaths":null,"ReadonlyPaths":null,"CapAdd":["NET_BIND_SERVICE","CAP_IPC_LOCK","sys_nice"],"SecurityOpt":["no-new-privileges:true"],"CgroupnsMode":"private","UTSMode":""}}`
+	req := httptest.NewRequest("POST", "/v1.41/containers/create", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%q", rec.Code, rec.Body.String())
+	}
+	if captured.path != "/v1.41/containers/create" {
+		t.Errorf("expected upstream forward, got path=%q", captured.path)
+	}
+	if string(captured.body) != body {
+		t.Errorf("forwarded body changed: %s", captured.body)
+	}
+}
+
 // Existing behavior regression: safe body forwarded upstream.
 func TestContainerCreate_Safe_Forwarded(t *testing.T) {
 	var captured capturedRequest

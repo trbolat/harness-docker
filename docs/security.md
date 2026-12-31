@@ -9,7 +9,12 @@ The initial defense-in-depth helpers are:
 
 - `docker-filter-proxy`, which accepts only canonical API paths and validates
   container-create requests against allowed bind sources and safe namespace,
-  capability, privilege, and device settings. It receives the same
+  capability, privilege, and device settings. It refuses custom masked or
+  read-only paths (`systempaths=unconfined`), every security option except
+  `no-new-privileges` (inline seccomp profiles included), capabilities outside
+  the allowlist of Docker's default set plus `IPC_LOCK` and `SYS_NICE` (`ALL` is
+  refused and a leading `CAP_` prefix is accepted), host cgroup and UTS
+  namespaces, device cgroup rules, and device requests. It receives the same
   `ALLOWED_BIND_MOUNTS` value as the socket proxy and names a refused bind
   source in its 403 response, which the socket proxy rejects with a bare
   `Forbidden`; the check mirrors the socket proxy's rule, which stays

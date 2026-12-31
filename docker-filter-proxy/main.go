@@ -27,25 +27,46 @@ type Mount struct {
 }
 
 type HostConfig struct {
-	Privileged  bool     `json:"Privileged"`
-	PidMode     string   `json:"PidMode"`
-	NetworkMode string   `json:"NetworkMode"`
-	UsernsMode  string   `json:"UsernsMode"`
-	IpcMode     string   `json:"IpcMode"`
-	CapAdd      []string `json:"CapAdd"`
-	SecurityOpt []string `json:"SecurityOpt"`
-	Devices     []any    `json:"Devices"`
-	Binds       []string `json:"Binds,omitempty"`
-	Mounts      []Mount  `json:"Mounts,omitempty"`
+	Privileged        bool     `json:"Privileged"`
+	PidMode           string   `json:"PidMode"`
+	NetworkMode       string   `json:"NetworkMode"`
+	UsernsMode        string   `json:"UsernsMode"`
+	IpcMode           string   `json:"IpcMode"`
+	CgroupnsMode      string   `json:"CgroupnsMode"`
+	UTSMode           string   `json:"UTSMode"`
+	CapAdd            []string `json:"CapAdd"`
+	SecurityOpt       []string `json:"SecurityOpt"`
+	Devices           []any    `json:"Devices"`
+	DeviceCgroupRules []string `json:"DeviceCgroupRules"`
+	DeviceRequests    []any    `json:"DeviceRequests"`
+	MaskedPaths       []string `json:"MaskedPaths"`
+	ReadonlyPaths     []string `json:"ReadonlyPaths"`
+	Binds             []string `json:"Binds,omitempty"`
+	Mounts            []Mount  `json:"Mounts,omitempty"`
 }
 
 type ContainerCreateRequest struct {
 	HostConfig HostConfig `json:"HostConfig"`
 }
 
-var dangerousCaps = map[string]bool{
-	"SYS_ADMIN": true, "SYS_PTRACE": true, "SYS_RAWIO": true,
-	"DAC_READ_SEARCH": true, "NET_ADMIN": true, "SYS_MODULE": true,
+// allowedCaps is an allowlist: Docker's default capabilities plus IPC_LOCK
+// and SYS_NICE. Anything else weakens the sandbox containment.
+var allowedCaps = map[string]bool{
+	"AUDIT_WRITE": true, "CHOWN": true, "DAC_OVERRIDE": true, "FOWNER": true,
+	"FSETID": true, "KILL": true, "MKNOD": true, "NET_BIND_SERVICE": true,
+	"NET_RAW": true, "SETFCAP": true, "SETGID": true, "SETPCAP": true,
+	"SETUID": true, "SYS_CHROOT": true, "IPC_LOCK": true, "SYS_NICE": true,
+}
+
+// allowedSecurityOpts are the only security options that pass. Inline seccomp
+// profiles are refused rather than validated because a profile with a deny
+// default action can still allow every syscall by name.
+var allowedSecurityOpts = map[string]bool{
+	"no-new-privileges": true, "no-new-privileges=true": true, "no-new-privileges:true": true,
+}
+
+func normalizeCapability(cap string) string {
+	return strings.TrimPrefix(strings.ToUpper(cap), "CAP_")
 }
 
 func checkHostConfig(hc HostConfig) string {
@@ -59,7 +80,7 @@ func checkHostConfig(hc HostConfig) string {
 		return "host network mode is not allowed"
 	}
 	for _, cap := range hc.CapAdd {
-		if dangerousCaps[strings.ToUpper(cap)] {
+		if !allowedCaps[normalizeCapability(cap)] {
 			return fmt.Sprintf("capability %s is not allowed", cap)
 		}
 	}
@@ -69,13 +90,33 @@ func checkHostConfig(hc HostConfig) string {
 	if hc.IpcMode == "host" {
 		return "host IPC mode is not allowed"
 	}
+	if hc.CgroupnsMode == "host" {
+		return "host cgroup namespace mode is not allowed"
+	}
+	if hc.UTSMode == "host" {
+		return "host UTS namespace mode is not allowed"
+	}
 	for _, opt := range hc.SecurityOpt {
-		if strings.Contains(opt, "unconfined") || strings.Contains(opt, "apparmor=") {
+		if !allowedSecurityOpts[opt] {
 			return fmt.Sprintf("security option %q is not allowed", opt)
 		}
 	}
+	// Any non-nil list replaces the daemon's default set rather than adding to
+	// it, so an empty list unmasks /proc just as a shortened one does.
+	if hc.MaskedPaths != nil {
+		return "custom masked paths are not allowed"
+	}
+	if hc.ReadonlyPaths != nil {
+		return "custom read-only paths are not allowed"
+	}
 	if len(hc.Devices) > 0 {
 		return "device mappings are not allowed"
+	}
+	if len(hc.DeviceCgroupRules) > 0 {
+		return "device cgroup rules are not allowed"
+	}
+	if len(hc.DeviceRequests) > 0 {
+		return "device requests are not allowed"
 	}
 	return ""
 }

@@ -48,7 +48,7 @@ The real executable remains available as `/usr/libexec/git-real/git`. Calling it
 
 The development user has passwordless sudo and therefore root access inside the container.
 
-The container is not privileged, and the filter rejects host namespace modes, excess capabilities, devices, unsafe security options, and unapproved bind mounts. Root still expands what a process can inspect or modify within the container and mounted paths.
+The container is not privileged, and the filter rejects host namespace modes, devices, capabilities outside its allowlist, security options other than no-new-privileges, custom masked or read-only paths, device cgroup rules and requests, and unapproved bind mounts. Root still expands what a process can inspect or modify within the container and mounted paths.
 
 ## 5. Tokens and generated credentials are readable
 
@@ -97,7 +97,7 @@ Use a separate network policy or an offline environment when egress control is r
 
 The socket proxy permits a useful subset of container, image, network, volume, exec, event, and BuildKit APIs. The filter proxy inspects container-create bodies and rejects non-canonical paths, but an intentional raw client can still create and delete ordinary resources.
 
-The proxy rejects privileged mode, host PID/network/user namespaces, devices, dangerous capabilities, unsafe security options, unauthorized binds, and decoded paths that differ from their canonical form. These checks reduce impact without pretending the API is narrow.
+The proxy rejects privileged mode, host PID/network/user/cgroup/UTS namespaces, devices, capabilities outside its allowlist, security options other than no-new-privileges, custom masked or read-only paths, device cgroup rules and requests, unauthorized binds, and decoded paths that differ from their canonical form. These checks reduce impact without pretending the API is narrow.
 
 An image-tag allowlist was deliberately rejected because it would break legitimate generic BuildKit workflows. The CLI wrapper instead warns when a build targets a sandbox image name.
 
