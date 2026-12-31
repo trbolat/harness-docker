@@ -82,7 +82,9 @@ Go and Rust toolchains (see
 [Language toolchains](#language-toolchains)), the optional browser/E2E toolchain
 (see [Browser / E2E toolchain](#browser--e2e-toolchain)), the optional security
 audit toolchain (see [Security audit toolchain](#security-audit-toolchain)), the
-optional Slack CLI tool (see [Slack CLI tool](#slack-cli-tool)), and the six supported
+optional observability toolchain (see
+[Observability toolchain](#observability-toolchain)), the optional Slack CLI
+tool (see [Slack CLI tool](#slack-cli-tool)), and the six supported
 harnesses. Build arguments include `GO_VERSION`, `RUST_VERSION`, `CC_VERSION`, `CODEX_VERSION`, `PI_VERSION`, `VIBE_VERSION`,
 `OPENCODE_VERSION`, `AGY_VERSION`, `SLACKCLI_VERSION`, `MISE_VERSION`, and extra Wolfi, npm, Go, Cargo, and Python package lists. Pinning
 a harness version makes builds reproducible; empty harness-version values select
@@ -460,6 +462,36 @@ which is not persisted across rebuilds unless you mount it, for example from
 `config/docker-compose.local.yml`. With the toolchain on, `govulncheck`,
 `osv-scanner` and `trivy` fetch vulnerability data from public endpoints at
 run time (see [Security](security.md#known-limitations)).
+
+### Observability toolchain
+
+The observability toolchain installs `promtool` and `mimirtool` for checking
+Prometheus rules and Grafana Mimir alerts and rules. It is switched in
+`config/.env`:
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `OBSERVABILITY_TOOLCHAIN` | `yes`, `no` | `no` |
+
+Any other value stops the controller with an error. There is no `auto`: unlike
+Go and Rust there is no host tool to mirror, and `auto` would silently add
+about 190 MB (about 180 MiB) on arm64, and about 200 MB on amd64, to every
+image.
+
+Wolfi has no `mimirtool` package and its newest `prometheus` package is older
+than the pinned `promtool`, so both install from pinned upstream releases in
+their own build stage: `promtool` 3.15.1 from the Prometheus release archive
+(on arm64 the binary is about 107 MiB inside a 102 MB archive) and `mimirtool`
+3.2.8 from its release binary (about 78 MiB on arm64). Only `promtool` is
+copied out of its archive. Each architecture has its own SHA-256 checksum next
+to the download in the `Dockerfile`, so a missing or mismatched download fails
+the build; a version bump moves the version ARG and the hashes in one commit,
+and the build runs `promtool --version` and `mimirtool version` to prove both
+binaries run.
+
+When the toolchain is off the image installs nothing and adds no stub: they
+are optional extras like the security audit tools, and a stub would make
+`command -v promtool` succeed.
 
 ### Slack CLI tool
 

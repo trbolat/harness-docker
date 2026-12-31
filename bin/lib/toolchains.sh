@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 
 # Language toolchains that the image can include (Go, Rust, Java) plus the
-# browser/E2E and security audit toolchains and the Slack CLI and mise tools.
-# Go, Rust and Java
+# browser/E2E, security audit and observability toolchains and the Slack CLI
+# and mise tools. Go, Rust and Java
 # are switched by
 # <NAME>_TOOLCHAIN=yes|auto|no (default auto) and resolved on the host before
 # the build into a <NAME>_VERSION build argument; an empty version means the
@@ -10,7 +10,9 @@
 # browser toolchain has no version and no host tool to mirror, so it is
 # switched by E2E_BROWSER_TOOLCHAIN=yes|no (default no). The security audit
 # toolchain has no version and no host tool to mirror either, so it is switched
-# by SECURITY_TOOLCHAIN=yes|no (default no). The Slack CLI tool is
+# by SECURITY_TOOLCHAIN=yes|no (default no). The observability toolchain has no
+# version and no host tool to mirror either, so it is switched by
+# OBSERVABILITY_TOOLCHAIN=yes|no (default no). The Slack CLI tool is
 # switched by SLACKCLI_TOOL=yes|auto|no (default auto) and resolved into a
 # SLACKCLI_VERSION build argument the same way: an empty version installs
 # nothing, and a set one installs the pinned release from the Dockerfile (the
@@ -205,12 +207,13 @@ toolchain_resolve_one() {
   TOOLCHAIN_RESULT="$version"
 }
 
-# Validate and resolve both toolchains, the browser and security audit
-# toolchains, and the Slack CLI and mise tools; exports GO_TOOLCHAIN,
-# RUST_TOOLCHAIN, GO_VERSION and RUST_VERSION (empty when off),
+# Validate and resolve both toolchains, the browser, security audit and
+# observability toolchains, and the Slack CLI and mise tools; exports
+# GO_TOOLCHAIN, RUST_TOOLCHAIN, GO_VERSION and RUST_VERSION (empty when off),
 # JAVA_TOOLCHAIN and JAVA_VERSION (empty when off),
 # E2E_BROWSER_TOOLCHAIN (yes or no), BROWSER_VERSION, SECURITY_TOOLCHAIN (yes
-# or no), SECURITY_VERSION, SLACKCLI_TOOL, SLACKCLI_VERSION, MISE_TOOL and
+# or no), SECURITY_VERSION, OBSERVABILITY_TOOLCHAIN (yes or no),
+# OBSERVABILITY_VERSION, SLACKCLI_TOOL, SLACKCLI_VERSION, MISE_TOOL and
 # MISE_VERSION.
 # With the browser toolchain on, toolchain_compose_yaml adds the driver
 # variables that point Node browser drivers at the system Chromium to the
@@ -222,6 +225,7 @@ resolve_toolchains() {
   RUST_TOOLCHAIN="${RUST_TOOLCHAIN:-auto}"
   E2E_BROWSER_TOOLCHAIN="${E2E_BROWSER_TOOLCHAIN:-no}"
   SECURITY_TOOLCHAIN="${SECURITY_TOOLCHAIN:-no}"
+  OBSERVABILITY_TOOLCHAIN="${OBSERVABILITY_TOOLCHAIN:-no}"
   toolchain_resolve_one Go "$GO_TOOLCHAIN" "${GO_VERSION:-}" "$(toolchain_host_go)" toolchain_latest_go GO
   GO_VERSION="$TOOLCHAIN_RESULT"; GO_NOTE="$TOOLCHAIN_NOTE"
   toolchain_resolve_one Rust "$RUST_TOOLCHAIN" "${RUST_VERSION:-}" "$(toolchain_host_rust)" toolchain_latest_rust RUST
@@ -300,6 +304,19 @@ resolve_toolchains() {
       if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then die "SECURITY_TOOLCHAIN must be yes or no (got '$SECURITY_TOOLCHAIN')"; fi
       SECURITY_NOTE="invalid mode" ;;
   esac
+  # The observability toolchain has no host version to resolve and no pin, so
+  # like the browser and security audit toolchains its mode is only validated.
+  # An invalid value stops the build but only draws a note outside one.
+  OBSERVABILITY_VERSION=""
+  OBSERVABILITY_NOTE=""
+  case "$OBSERVABILITY_TOOLCHAIN" in
+    yes)
+      OBSERVABILITY_VERSION=metrics ;;
+    no) ;;
+    *)
+      if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then die "OBSERVABILITY_TOOLCHAIN must be yes or no (got '$OBSERVABILITY_TOOLCHAIN')"; fi
+      OBSERVABILITY_NOTE="invalid mode" ;;
+  esac
   # The Slack CLI tool resolves like the language toolchains, but there is no
   # host version to mirror: the image installs a pinned upstream release, so
   # the resolved version is only that pin (on) or empty (off). auto reads the
@@ -342,6 +359,7 @@ resolve_toolchains() {
   export JAVA_TOOLCHAIN JAVA_VERSION
   export E2E_BROWSER_TOOLCHAIN BROWSER_VERSION
   export SECURITY_TOOLCHAIN SECURITY_VERSION
+  export OBSERVABILITY_TOOLCHAIN OBSERVABILITY_VERSION
   export SLACKCLI_TOOL SLACKCLI_VERSION
   export MISE_TOOL MISE_VERSION
 }
@@ -374,6 +392,7 @@ print_toolchain_summary() {
   toolchain_status_line Slack "$SLACKCLI_TOOL" "${SLACKCLI_VERSION:-}" "${SLACKCLI_NOTE:-}" | sed 's/^/  /'
   toolchain_status_line Mise "$MISE_TOOL" "${MISE_VERSION:-}" "${MISE_NOTE:-}" | sed 's/^/  /'
   toolchain_status_line Audit "$SECURITY_TOOLCHAIN" "${SECURITY_VERSION:-}" "${SECURITY_NOTE:-}" | sed 's/^/  /'
+  toolchain_status_line Metrics "$OBSERVABILITY_TOOLCHAIN" "${OBSERVABILITY_VERSION:-}" "${OBSERVABILITY_NOTE:-}" | sed 's/^/  /'
   local slackcli_mount
   slackcli_mount=$(toolchain_slackcli_mount_note)
   [[ -z "$slackcli_mount" ]] || printf '          %s\n' "$slackcli_mount"

@@ -278,11 +278,14 @@ RUN set -e; \
     fi
 
 # ── Upstream release binaries ────────────────────────────────────
-# Wolfi packages cannot supply shellcheck, cargo-deny or mise. All three install
-# from pinned upstream release archives with per-architecture SHA-256 checks in
-# their own stages, so refreshing a version rebuilds only that stage and the
-# final copy. The cargo-deny stage leaves /out empty when Rust is off; the mise
-# stage leaves /out empty when MISE_TOOL is off.
+# Wolfi packages cannot supply shellcheck, cargo-deny, mise, promtool or
+# mimirtool (Wolfi has no mimirtool and its newest prometheus is older than the
+# pinned release). All install from pinned upstream release archives with
+# per-architecture SHA-256 checks in their own stages, so refreshing a version
+# rebuilds only that stage and the final copy. The cargo-deny stage leaves /out
+# empty when Rust is off; the mise stage leaves /out empty when MISE_TOOL is
+# off; the observability stage leaves /out empty when OBSERVABILITY_TOOLCHAIN
+# is off.
 FROM base AS install-shellcheck
 ARG SHELLCHECK_VERSION=0.12.0
 RUN set -eu; \
@@ -379,6 +382,42 @@ RUN set -eu; \
       install -m 0755 "$binary" /out/usr/local/bin/slackcli; \
       rm -f "$binary"; \
       /out/usr/local/bin/slackcli --version; \
+    fi
+
+# The observability toolchain stage: promtool and mimirtool install from pinned
+# upstream releases because Wolfi has no mimirtool package and its newest
+# prometheus is older than the promtool release here. Both download with
+# per-architecture SHA-256 checks, so a mismatch fails the build; the stage
+# runs both version commands to prove the binaries run, and leaves /out empty
+# when OBSERVABILITY_TOOLCHAIN is off.
+FROM base AS install-observability
+ARG OBSERVABILITY_TOOLCHAIN=""
+ARG PROMTOOL_VERSION=3.15.1
+ARG MIMIRTOOL_VERSION=3.2.8
+RUN set -eu; \
+    mkdir -p /out/usr/local/bin; \
+    if [ "$OBSERVABILITY_TOOLCHAIN" = yes ]; then \
+      case "$(uname -m)" in \
+        x86_64) arch=amd64; prom_sha=6a726885328ad9efebbf36e876ce2fb6225468a71fd1e7ce3ba666d5f4d97a84; mimir_sha=a283d0ab10b9b14c42206c109ebf621c1606f9d3ce0b788742a5b7284f8e0beb ;; \
+        aarch64) arch=arm64; prom_sha=ceb6d21493c37ca0b4513b147642797c68cf39a0f50a444d50e1e80c74f21b26; mimir_sha=15e99a8ddd7f853cc179ebb822553756dd64c17a2f93fa9336a807dd70f50148 ;; \
+        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+      esac; \
+      prom_archive="/tmp/prometheus-${PROMTOOL_VERSION}.linux-${arch}.tar.gz"; \
+      curl -fsSL -o "$prom_archive" \
+        "https://github.com/prometheus/prometheus/releases/download/v${PROMTOOL_VERSION}/prometheus-${PROMTOOL_VERSION}.linux-${arch}.tar.gz"; \
+      printf '%s  %s\n' "$prom_sha" "$prom_archive" | sha256sum -c -; \
+      prom_dir="prometheus-${PROMTOOL_VERSION}.linux-${arch}"; \
+      tar -xzf "$prom_archive" -C /tmp; \
+      install -m 0755 "/tmp/${prom_dir}/promtool" /out/usr/local/bin/promtool; \
+      rm -rf "$prom_archive" "/tmp/${prom_dir}"; \
+      mimir_binary="/tmp/mimirtool-linux-${arch}"; \
+      curl -fsSL -o "$mimir_binary" \
+        "https://github.com/grafana/mimir/releases/download/mimir-${MIMIRTOOL_VERSION}/mimirtool-linux-${arch}"; \
+      printf '%s  %s\n' "$mimir_sha" "$mimir_binary" | sha256sum -c -; \
+      install -m 0755 "$mimir_binary" /out/usr/local/bin/mimirtool; \
+      rm -f "$mimir_binary"; \
+      /out/usr/local/bin/promtool --version; \
+      /out/usr/local/bin/mimirtool version; \
     fi
 
 # ── Harness installs ─────────────────────────────────────────────
@@ -562,6 +601,7 @@ COPY --from=install-shellcheck /out/ /
 COPY --from=install-mise /out/ /
 COPY --from=install-cargo-deny /out/ /
 COPY --from=install-slackcli /out/ /
+COPY --from=install-observability /out/ /
 # The global puppeteer-core lands in /out/usr/local/lib/node_modules; COPY of a
 # directory merges, so the global modules from `base` (typescript, pyright and
 # any EXTRA_NPM_PACKAGES) are preserved, not replaced.
@@ -621,6 +661,11 @@ RUN if [ "$E2E_BROWSER_TOOLCHAIN" = yes ]; then apk add --no-cache chromium font
 ARG SECURITY_TOOLCHAIN=""
 ENV SECURITY_TOOLCHAIN="${SECURITY_TOOLCHAIN}"
 RUN if [ "$SECURITY_TOOLCHAIN" = yes ]; then apk add --no-cache govulncheck gitleaks trivy zizmor actionlint osv-scanner && sh /usr/local/lib/harness-docker/prune-wolfi-image.sh packages govulncheck gitleaks trivy zizmor actionlint osv-scanner; fi
+# The observability toolchain installs promtool and mimirtool from pinned
+# upstream releases in the install-observability stage; it is opt-in because
+# the two binaries add about 190 MB (about 180 MiB) on arm64.
+ARG OBSERVABILITY_TOOLCHAIN=""
+ENV OBSERVABILITY_TOOLCHAIN="${OBSERVABILITY_TOOLCHAIN}"
 COPY --from=install-opencode /opt/harness-prefix/opencode/ /usr/local/
 COPY --from=install-pi /opt/harness-prefix/pi/ /usr/local/
 COPY --from=install-codex /opt/harness-prefix/codex/ /usr/local/
