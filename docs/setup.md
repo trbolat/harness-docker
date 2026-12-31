@@ -175,6 +175,13 @@ the build output list each toolchain's configured mode and version
 a running generation already has. `JAVA_VERSION` pins the Java major the same
 way.
 
+`GOTOOLCHAIN=auto`, the Go distribution's default, only switches up to a
+module's `go` or `toolchain` line, never down. A pinned `GO_VERSION` older than
+the projects (for example the oldest release the modules declare) therefore
+makes every module run at exactly its declared release, as CI usually does,
+and keeps linters a module pins in its `tool` block working. Switched
+toolchains are cached in the mounted module cache.
+
 Each toolchain builds in its own Dockerfile stage keyed on its version, so
 switching one on or off, or changing its version, rebuilds only that stage and
 the final copy. Go installs with `scripts/go-install.sh` plus `gopls`, and
