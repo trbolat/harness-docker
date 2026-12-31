@@ -72,7 +72,9 @@ project configurations are trusted only through `mise trust` or
 The Go and Rust toolchains are optional and switched by `GO_TOOLCHAIN` and
 `RUST_TOOLCHAIN` (`yes`, `auto`, or `no`; default `auto`, which installs a
 toolchain only when the host has it; Rust also brings `cargo-audit`,
-`cargo-deny`, `cmake`, `perl`, and a shared `sccache` compile cache). A toolchain that
+`cargo-deny`, `cmake`, `perl`, and a shared `sccache` compile cache). The Go build cache is
+capped by `GO_CACHE_CAP_GB` (default 40) and trimmed in the background (see
+[Disk usage](docs/setup.md#disk-usage)). A toolchain that
 is off leaves stub
 commands that explain how to enable it. The optional browser/E2E toolchain is
 switched by `E2E_BROWSER_TOOLCHAIN` (`yes` or `no`; default `no`) and installs
@@ -95,7 +97,8 @@ read-write from the host. See
 ## Documentation
 
 - [Setup and host integration](docs/setup.md), including
-  [language toolchains](docs/setup.md#language-toolchains)
+  [language toolchains](docs/setup.md#language-toolchains) and
+  [disk usage](docs/setup.md#disk-usage)
 - Harnesses: [Claude Code](docs/claude-code.md), [Codex](docs/codex.md),
   [pi](docs/pi.md), [Mistral Vibe](docs/vibe.md), [OpenCode](docs/opencode.md),
   and [Antigravity CLI](docs/agy.md)

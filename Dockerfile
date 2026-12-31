@@ -667,6 +667,7 @@ COPY scripts/git-wrapper.sh    /usr/bin/git
 COPY scripts/docker-wrapper.sh /usr/bin/docker
 COPY scripts/harness-session.sh /usr/local/bin/harness-session
 COPY scripts/entrypoint.sh     /usr/local/bin/entrypoint.sh
+COPY scripts/go-cache-trim.sh  /usr/local/bin/go-cache-trim
 COPY docker/gitignore-global   /etc/gitignore_global
 COPY docker/gitconfig-system   /etc/gitconfig
 COPY scripts/profile-path.sh   /etc/profile.d/harness-path.sh
@@ -789,7 +790,7 @@ RUN t=$(mktemp -d) \
  && git push "$t/remote.git" HEAD:refs/heads/feature >/dev/null \
  && test -n "$(git ls-remote --heads "$t/remote.git" refs/heads/feature)" \
  && rm -rf "$t" /root/.outside.git
-RUN chmod +x /usr/bin/git /usr/bin/docker /usr/local/bin/entrypoint.sh \
+RUN chmod +x /usr/bin/git /usr/bin/docker /usr/local/bin/entrypoint.sh /usr/local/bin/go-cache-trim \
       /usr/local/bin/harness-session /etc/profile.d/harness-path.sh \
     && mkdir -p /usr/local/lib/harness-docker/guard-bin \
     && ln -sf /usr/bin/git /usr/local/lib/harness-docker/guard-bin/git \

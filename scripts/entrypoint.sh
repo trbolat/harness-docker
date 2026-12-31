@@ -216,5 +216,10 @@ fi
 mkdir -p "$HOST_HOME/.config"
 chown "$HOST_USER:$HOST_USER" "$HOST_HOME/.config"
 
+# ── Go build cache trim ─────────────────────────────────────────
+# The check runs in the foreground so a bad setting fails the start; see the script.
+gosu "$HOST_USER" /usr/local/bin/go-cache-trim --check
+gosu "$HOST_USER" /usr/local/bin/go-cache-trim &
+
 # ── Drop to host user and exec CMD ──────────────────────────────
 exec gosu "$HOST_USER" "$@"

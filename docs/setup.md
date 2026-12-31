@@ -533,6 +533,21 @@ container that is not bind-mounted is lost on rebuild (see
 Docker Desktop and Docker Engine reach host helpers via
 `host.docker.internal` and the configured host-gateway mapping.
 
+## Disk usage
+
+Go's build cache lives at `GOCACHE` (`~/.cache/go-build`) in the container's
+writable layer, where Go alone only drops entries unused for five days; build
+cache keys include the worktree path, so many worktrees each produce their own
+entries. The entrypoint validates `GO_CACHE_CAP_GB` (default 40) at start-up and
+refuses to start with an invalid value, then runs `go-cache-trim` in the
+background as the host user. Every five minutes it trims the cache once it
+exceeds the cap: first the entries unused for a day, then, while it is still
+above, those unused for six, four, three, and two hours. Entries used within
+the last two hours always stay. Go refreshes an entry's modification time when
+a build uses it, so the hot set survives; `go clean -cache` is never run. The
+loop logs a trim with the size before, after, and the cap to the container log,
+and a failed pass is retried at the next one.
+
 ## SSH agent forwarding
 
 When `SSH_AUTH_SOCK` points at a socket, the controller keeps a `socat` relay on
