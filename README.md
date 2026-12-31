@@ -72,8 +72,8 @@ project configurations are trusted only through `mise trust` or
 
 The Go, Rust, and Java toolchains are optional and switched by `GO_TOOLCHAIN`,
 `RUST_TOOLCHAIN`, and `JAVA_TOOLCHAIN` (`yes`, `auto`, or `no`; default `auto`,
-which installs a toolchain only when the host has it; Rust also brings
-`cargo-audit`,
+which installs a toolchain only when the host has it; Go also brings
+`golangci-lint`, Rust brings `cargo-audit`,
 `cargo-deny`, `cmake`, `perl`, and a shared `sccache` compile cache, and Java
 installs the Wolfi `openjdk` package of the host's major version, about
 260 MB). The Go build cache is

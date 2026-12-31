@@ -427,7 +427,7 @@ out=$( (export TOOLCHAIN_BUILD=false HOME="$TMP/home-plain" HOST_HOME="$TMP/home
 grep -Fq 'Java    mode=auto version=not installed' <<< "$out"
 # Stubs: one line on stderr, exit 1, named for the right setting.
 mkdir -p "$TMP/stubs"
-for cmd in go gofmt gopls cargo rustc rustup rustfmt cargo-clippy clippy-driver rust-analyzer java javac jar chromium chromium-browser; do
+for cmd in go gofmt gopls golangci-lint cargo rustc rustup rustfmt cargo-clippy clippy-driver rust-analyzer java javac jar chromium chromium-browser; do
   ln -s "$ROOT/scripts/toolchain-stub.sh" "$TMP/stubs/$cmd"
   rc=0; err=$("$TMP/stubs/$cmd" --version 2>&1 >/dev/null) || rc=$?
   assert_eq "$rc" 1 "$cmd exit"
@@ -752,14 +752,19 @@ grep -Fq 'COPY --from=install-shellcheck /out/ /' "$ROOT/Dockerfile"
 grep -Fq 'COPY --from=install-mise /out/ /' "$ROOT/Dockerfile"
 grep -Fq 'COPY --from=install-cargo-deny /out/ /' "$ROOT/Dockerfile"
 grep -Fq 'COPY --from=install-slackcli /out/ /' "$ROOT/Dockerfile"
+# golangci-lint is a Wolfi package installed with Go, and a stub when Go is
+# off; the stub installer skips it when EXTRA_PACKAGES already provides it.
+grep -Fq 'install-toolchain-stubs.sh /out go gofmt gopls golangci-lint' "$ROOT/Dockerfile"
+grep -Fq 'if [ -n "$GO_VERSION" ]; then apk add --no-cache golangci-lint && sh /usr/local/lib/harness-docker/prune-wolfi-image.sh packages golangci-lint && command -v golangci-lint >/dev/null || { echo "missing golangci-lint" >&2; exit 1; }; fi' "$ROOT/Dockerfile"
 # The Slack CLI installs nothing when it is off, and unlike the language
 # toolchains it needs no stub: nothing shadows a host slackcli. mise is
 # optional the same way and needs no stub either.
 if grep -Eq 'install-toolchain-stubs.sh /out slackcli' "$ROOT/Dockerfile"; then echo 'slackcli needs no stub' >&2; exit 1; fi
 if grep -Eq 'install-toolchain-stubs.sh /out mise' "$ROOT/Dockerfile"; then echo 'mise needs no stub' >&2; exit 1; fi
 # The prune helper runs in the same RUN as each apk transaction: base, daily
-# upgrade, Rust extras, browser packages, and security packages.
-if [ "$(grep -Fc '&& sh /usr/local/lib/harness-docker/prune-wolfi-image.sh' "$ROOT/Dockerfile")" -ne 6 ]; then echo 'prune helper must run in all six apk layers' >&2; exit 1; fi
+# upgrade, Rust extras, Go's golangci-lint, browser packages, security
+# packages, and Java packages.
+if [ "$(grep -Fc '&& sh /usr/local/lib/harness-docker/prune-wolfi-image.sh' "$ROOT/Dockerfile")" -ne 7 ]; then echo 'prune helper must run in all seven apk layers' >&2; exit 1; fi
 # The Java packages come only with the Java toolchain on, as Wolfi packages of
 # the resolved major, and the off state installs only the stubs.
 grep -Fq 'FROM base AS install-java' "$ROOT/Dockerfile"

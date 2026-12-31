@@ -175,7 +175,10 @@ way.
 
 Each toolchain builds in its own Dockerfile stage keyed on its version, so
 switching one on or off, or changing its version, rebuilds only that stage and
-the final copy. Go installs with `scripts/go-install.sh` plus `gopls`. Rust
+the final copy. Go installs with `scripts/go-install.sh` plus `gopls`, and
+`golangci-lint` from Wolfi's package: Wolfi builds it with the newest Go, so
+it can analyse modules of every older Go release, while a linter built with an
+older Go fails on newer standard-library export data. Rust
 installs with `scripts/rust-install.sh` through `rustup-init`, the glibc build
 for the architecture from `static.rust-lang.org`, checked against its published
 SHA-256. The toolchain lands in `/usr/local/rustup` and `/usr/local/cargo` on a
@@ -237,7 +240,7 @@ base image already has. They are installed only when Rust is on. The image also
 carries `shellcheck` from its own pinned upstream release stage, always on.
 
 When a toolchain is off the image carries stub commands instead: `go`, `gofmt`,
-and `gopls`, or `cargo`, `rustc`, `rustup`, `rustfmt`, `cargo-clippy`,
+`gopls`, and `golangci-lint`, or `cargo`, `rustc`, `rustup`, `rustfmt`, `cargo-clippy`,
 `clippy-driver`, and `rust-analyzer`, or `java`, `javac`, and `jar`. Each prints
 `<go|rust|java> toolchain is not installed in harness-docker; set <GO|RUST|JAVA>_TOOLCHAIN=yes in config/.env and run harness-docker-ctrl rebuild`
 to stderr and exits 1. The real binaries replace them when the toolchain is on.

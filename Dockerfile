@@ -213,7 +213,7 @@ RUN set -e; \
       mv /opt/go /out/opt/go; \
       rm -rf /root/go /root/.cache/go-build; \
     else \
-      /tmp/install-toolchain-stubs.sh /out go gofmt gopls; \
+      /tmp/install-toolchain-stubs.sh /out go gofmt gopls golangci-lint; \
     fi
 
 FROM base AS install-rust
@@ -586,6 +586,11 @@ RUN if [ -n "$JAVA_VERSION" ]; then \
         && ln -sfn "$(dirname "$(dirname "$javac_real")")" /usr/lib/jvm/harness-docker-java \
         && test -f /usr/lib/jvm/harness-docker-java/release; \
     fi
+# golangci-lint comes from Wolfi when Go is on: Wolfi builds it with the
+# newest Go, so it can analyse modules of every older Go release, while a
+# linter built with an older Go fails on newer standard-library export data.
+ARG GO_VERSION=""
+RUN if [ -n "$GO_VERSION" ]; then apk add --no-cache golangci-lint && sh /usr/local/lib/harness-docker/prune-wolfi-image.sh packages golangci-lint && command -v golangci-lint >/dev/null || { echo "missing golangci-lint" >&2; exit 1; }; fi
 # With Rust on, the image adds cargo-audit, cmake, perl and sccache from Wolfi,
 # which ship prebuilt binaries and do not depend on Wolfi's own rust or cargo,
 # so they never shadow the rustup toolchain. cargo-deny comes from its pinned

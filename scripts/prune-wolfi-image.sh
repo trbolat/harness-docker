@@ -35,7 +35,7 @@ strip_archive_file() {
 
 is_known_binary() {
   case "$1" in
-    /usr/bin/node|/usr/bin/nu|/usr/bin/glab|/usr/bin/gh|/usr/bin/elvish|/usr/bin/rg|/usr/bin/docker|/usr/bin/docker-compose|/usr/bin/git|/usr/libexec/docker/cli-plugins/docker-buildx|/usr/bin/cargo-audit|/usr/bin/cmake|/usr/bin/ctest|/usr/bin/cpack|/usr/bin/perl|/usr/bin/sccache|/usr/bin/ffmpeg|/usr/bin/ffprobe)
+    /usr/bin/node|/usr/bin/nu|/usr/bin/glab|/usr/bin/gh|/usr/bin/elvish|/usr/bin/rg|/usr/bin/docker|/usr/bin/docker-compose|/usr/bin/git|/usr/libexec/docker/cli-plugins/docker-buildx|/usr/bin/cargo-audit|/usr/bin/cmake|/usr/bin/ctest|/usr/bin/cpack|/usr/bin/perl|/usr/bin/sccache|/usr/bin/golangci-lint|/usr/bin/ffmpeg|/usr/bin/ffprobe)
       return 0
       ;;
     *) return 1 ;;
@@ -96,6 +96,7 @@ strip_all() {
     /usr/bin/cpack \
     /usr/bin/perl \
     /usr/bin/sccache \
+    /usr/bin/golangci-lint \
     /usr/bin/ffmpeg \
     /usr/bin/ffprobe
   do
