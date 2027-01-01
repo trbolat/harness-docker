@@ -44,6 +44,9 @@ impl Daemon {
                 Err(_) => {}
             }
             let hint_result = self.store.forget_worktree(root);
+            if self.store.knows_worktree(root) {
+                return;
+            }
             sessions.roots.remove(root);
             sessions.activity.watch_removed_worktrees += 1;
             hint_result

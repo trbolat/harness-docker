@@ -154,8 +154,9 @@ impl Locked<'_> {
         self.set_on_disk(id, Some(written));
         let pinned = self.output(id).pins > 0;
         for action in self.actions_of(id) {
-            self.counters.admitted_to_disk += 1;
-            self.write_meta(action);
+            if self.write_meta(action) {
+                self.counters.admitted_to_disk += 1;
+            }
         }
         if !pinned && self.outputs.contains_key(&id) {
             self.drop_ram_copy(id);
@@ -166,8 +167,8 @@ impl Locked<'_> {
     }
 
     /// Records an action whose output is on disk, which makes it survive a
-    /// restart.
-    pub(super) fn write_meta(&mut self, action: ActionId) {
+    /// restart. Reports whether the metadata was written.
+    pub(super) fn write_meta(&mut self, action: ActionId) -> bool {
         let entry = &self.entries[&action];
         let size = self.outputs[&entry.output].size;
         match self.store.disk.write_meta(action, entry, size) {
@@ -177,8 +178,12 @@ impl Locked<'_> {
                 }
                 self.count_disk_write(written);
                 self.append_missing_worktree_logs(action);
+                true
             }
-            Err(error) => eprintln!("write metadata of {action}: {error}"),
+            Err(error) => {
+                eprintln!("write metadata of {action}: {error}");
+                false
+            }
         }
     }
 
@@ -218,8 +223,9 @@ impl Locked<'_> {
             self.count_disk_write(0);
             self.set_on_disk(id, Some(0));
         }
-        self.counters.admitted_to_disk += 1;
-        self.write_meta(action);
+        if self.write_meta(action) {
+            self.counters.admitted_to_disk += 1;
+        }
     }
 
     pub(super) fn trim_disk(&mut self) {

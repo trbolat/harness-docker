@@ -786,3 +786,65 @@ fn a_rewritten_entry_does_not_append_roots_already_logged() {
     assert_eq!(log_lines(), 2, "the rewrite appended roots already logged");
     assert!(get(&store, "shared").is_some());
 }
+
+#[test]
+fn a_failed_worktree_log_append_is_retried_by_a_later_use() {
+    let scratch = Scratch::new();
+    let settings = Settings { ram_max: 0, ..DEFAULTS };
+    let first = open(&scratch, settings.clone());
+    let live = first.new_lease("/live");
+    put(&first, &live, "shared", &body("s", 60));
+    first.release(&live);
+    let log_dir = scratch.0.join("disk/w");
+    std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    assert_eq!(get_from(&first, "/new", "shared"), Some(body("s", 60)));
+    std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(get_from(&first, "/new", "shared"), Some(body("s", 60)));
+    assert_eq!(std::fs::read_dir(&log_dir).unwrap().count(), 2, "the retry wrote no log");
+    drop(first);
+
+    let second = open(&scratch, settings);
+
+    assert_eq!(second.forget_worktree("/live"), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(get_from(&second, "/new", "shared"), Some(body("s", 60)));
+}
+
+#[test]
+fn a_failed_metadata_write_is_not_counted_as_flushed() {
+    let scratch = Scratch::new();
+    let settings = DEFAULTS.clone();
+    let store = open(&scratch, settings.clone());
+    put_released(&store, "x", &body("x", 60));
+    let meta_dir = scratch.0.join("disk/a");
+    std::fs::set_permissions(&meta_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let moves = store.flush();
+    std::fs::set_permissions(&meta_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(moves.entries_written, 0);
+    assert_eq!(store.snapshot().counters.admitted_to_disk, 0);
+
+    put_released(&store, "x", &body("x", 60));
+    drop(store);
+    let second = open(&scratch, settings);
+
+    assert_eq!(get(&second, "x"), Some(body("x", 60)));
+}
+
+#[test]
+fn a_failed_worktree_log_removal_leaves_the_root_for_a_later_forget() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, Settings { ram_max: 0, ..DEFAULTS });
+    let lease = store.new_lease("/dead");
+    put(&store, &lease, "x", &body("x", 60));
+    store.release(&lease);
+    let log_dir = scratch.0.join("disk/w");
+    assert_eq!(std::fs::read_dir(&log_dir).unwrap().count(), 1);
+    std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let failed = store.forget_worktree("/dead");
+    std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert_eq!(failed, HintResult::default());
+    assert_eq!(get_from(&store, "/dead", "x"), Some(body("x", 60)));
+    assert_eq!(store.forget_worktree("/dead"), HintResult { dropped: 1, bytes: 60, kept_shared: 0 });
+    assert_eq!(std::fs::read_dir(&log_dir).unwrap().count(), 0);
+    assert!(get_from(&store, "/dead", "x").is_none());
+}

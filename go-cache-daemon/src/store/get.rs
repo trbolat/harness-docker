@@ -57,19 +57,27 @@ impl Locked<'_> {
     /// Keeps the recorded worktrees current, so the hint still knows who uses
     /// the entry after a restart.
     pub(super) fn join_worktree(&mut self, action: ActionId, worktree: &str) {
-        if !self.entries.contains_key(&action) {
-            return;
-        }
-        let root = self.roots.intern(worktree);
-        let entry = self.entries.get_mut(&action).expect("the entry stays indexed");
-        if !entry.worktrees.insert(root) {
-            return;
-        }
+        let Some(entry) = self.entries.get(&action) else { return };
         let recorded = entry.recorded;
-        if recorded && self.append_worktree_action(Some(root), worktree, action) {
+        let root = self.roots.lookup(worktree);
+        let used = root.is_some_and(|root| entry.worktrees.contains(&root));
+        let logged = root.is_some_and(|root| entry.logged.contains(&root));
+        if !recorded {
+            let root = root.unwrap_or_else(|| self.roots.intern(worktree));
             let entry = self.entries.get_mut(&action).expect("the entry stays indexed");
-            entry.logged.insert(root);
+            entry.worktrees.insert(root);
+            return;
         }
+        if used && logged {
+            return;
+        }
+        if !self.append_worktree_action(root, worktree, action) {
+            return;
+        }
+        let root = root.unwrap_or_else(|| self.roots.lookup(worktree).expect("an appended log has a root"));
+        let entry = self.entries.get_mut(&action).expect("the entry stays indexed");
+        entry.worktrees.insert(root);
+        entry.logged.insert(root);
     }
 
     pub(super) fn append_worktree_action(&mut self, root: Option<RootId>, worktree: &str, action: ActionId) -> bool {
