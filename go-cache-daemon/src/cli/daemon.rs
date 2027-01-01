@@ -11,6 +11,7 @@ const DEFINED: &[(&str, Kind, &str)] = &[
     ("socket", Kind::Text, "unix socket to serve on"),
     ("ram-dir", Kind::Text, "RAM tier directory (on a tmpfs)"),
     ("disk-dir", Kind::Text, "disk tier directory"),
+    ("fallback-dir", Kind::Text, "where clients write bodies when no daemon answers"),
     ("ram-max", Kind::Text, "RAM tier soft cap: bytes, NNMB or NNGB"),
     ("ram-hard-max", Kind::Text, "what pinned files may fill the RAM tier to, at least --ram-max"),
     ("disk-max", Kind::Text, "disk tier cap: bytes, NNMB or NNGB"),
@@ -41,9 +42,10 @@ pub(super) fn config_from(args: &[String]) -> Result<Config, Failure> {
     let store = store_config(&mut flags, &mut errors);
     let watch_worktrees =
         collect_error(duration_or_none("watch-worktrees", flags.text("watch-worktrees")), &mut errors);
+    let fallback_dir = collect_error(make_path_flag_absolute(&mut flags, "fallback-dir"), &mut errors);
     let log_dir = collect_error(make_path_flag_absolute(&mut flags, "log-dir"), &mut errors);
-    let (Some(store), Some(watch_worktrees), Some(log_dir), true) =
-        (store, watch_worktrees, log_dir, errors.is_empty())
+    let (Some(store), Some(watch_worktrees), Some(fallback_dir), Some(log_dir), true) =
+        (store, watch_worktrees, fallback_dir, log_dir, errors.is_empty())
     else {
         return Err(Failure::Failed(format!("flags: {}", errors.join("\n"))));
     };
@@ -51,6 +53,7 @@ pub(super) fn config_from(args: &[String]) -> Result<Config, Failure> {
     let config = Config {
         socket: flags.text("socket").into(),
         store,
+        fallback_dir,
         log_dir,
         stats_interval,
         idle_shrink,

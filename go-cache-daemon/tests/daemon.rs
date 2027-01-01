@@ -575,6 +575,64 @@ fn the_watcher_logs_a_failed_worktree_forget_and_retries() {
 }
 
 #[test]
+fn fallback_files_are_removed_at_start_and_on_the_ten_second_pass() {
+    let scratch = Scratch::new();
+    let fallback = scratch.0.join("fallback");
+    std::fs::create_dir_all(&fallback).unwrap();
+    std::fs::write(fallback.join("old"), b"old").unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+
+    let daemon = Daemon::start(&scratch, &[]);
+    assert!(!fallback.join("old").exists(), "a fallback file survived the daemon start");
+
+    std::fs::write(fallback.join("fresh"), b"fresh").unwrap();
+    wait_until("the fallback file from this run", Duration::from_secs(12), || !fallback.join("fresh").exists());
+    daemon.shutdown();
+}
+
+#[test]
+fn fallback_files_stay_while_an_older_client_is_alive() {
+    let _turn = older_client_turn();
+    let scratch = Scratch::new();
+    let fallback = scratch.0.join("fallback");
+    std::fs::create_dir_all(&fallback).unwrap();
+    std::fs::write(fallback.join("old"), b"old").unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+
+    let holding = UnixListener::bind(scratch.path("hold.sock")).unwrap();
+    let mut client = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.path("hold.sock"),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "5s",
+            "--log-dir",
+            &scratch.path("log"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _stdin = client.stdin.take().unwrap();
+    let (_held, _) = holding.accept().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+
+    let daemon = Daemon::start(&scratch, &[]);
+    assert!(fallback.join("old").exists(), "removed while an older client is alive");
+
+    client.kill().unwrap();
+    client.wait().unwrap();
+    wait_until("the old fallback file after the client ended", Duration::from_secs(12), || {
+        !fallback.join("old").exists()
+    });
+    daemon.shutdown();
+}
+
+#[test]
 fn a_silent_daemon_times_out_and_a_closed_one_is_lost() {
     let scratch = Scratch::new();
     let listener = UnixListener::bind(scratch.socket()).unwrap();

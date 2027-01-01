@@ -4,6 +4,7 @@ mod background;
 mod connection;
 mod control;
 mod events;
+mod fallback;
 mod idle;
 mod recording;
 mod session;
@@ -24,6 +25,7 @@ use std::time::{Duration, Instant};
 use crate::logs::{EventLog, LineFile, LogDir, Source};
 use crate::store::{self, Store};
 use background::Background;
+use fallback::FallbackFiles;
 use stale::StaleRuns;
 use stats::Activity;
 use trimming::{Trim, Trimming};
@@ -34,6 +36,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 pub struct Config {
     pub socket: PathBuf,
     pub store: store::Config,
+    pub fallback_dir: PathBuf,
     pub log_dir: PathBuf,
     pub stats_interval: Duration,
     /// How long without a client before the RAM tier is emptied.
@@ -54,6 +57,7 @@ struct Daemon {
     events: EventLog,
     run_started: i64,
     stale: StaleRuns,
+    fallback: FallbackFiles,
     inject_delay: Duration,
     flags: BTreeMap<String, String>,
     stop: mpsc::Sender<Stop>,
@@ -102,6 +106,8 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     let store = Store::open(config.store, run_started).map_err(|e| format!("open the store: {e}"))?;
     let restored_roots: HashMap<String, i64> = store.worktree_roots().into_iter().map(|root| (root, 0)).collect();
     let stale = StaleRuns::discover(&ram_dir, run_started).map_err(|e| format!("stale RAM directories: {e}"))?;
+    let fallback =
+        FallbackFiles::new(config.fallback_dir, run_started).map_err(|e| format!("fallback directory: {e}"))?;
     let (stop, stopped) = mpsc::channel();
     let (trim_requests, asked_trims) = trimming::channel();
     let daemon = Arc::new(Daemon {
@@ -110,6 +116,7 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
         events,
         run_started,
         stale,
+        fallback,
         inject_delay: config.inject_delay,
         flags: config.flags,
         stop: stop.clone(),

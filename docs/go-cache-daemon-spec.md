@@ -203,6 +203,9 @@ daemon:
   directory, so builds continue, uncached for that `go` command, instead of
   failing.
 
+The daemon removes files in the fallback directory at start and on its 10 s
+scan once no client that could still read them is alive.
+
 The supervisor logs the daemon's exit cause and restarts it.
 
 ### `go tool`, `go run` and `go generate` pass-through

@@ -74,6 +74,7 @@ impl StaleRuns {
 
 impl Daemon {
     pub(super) fn remove_stale_runs(&self) {
+        self.fallback.remove_finished();
         for removed in self.stale.remove_finished() {
             self.events.record("stale_ram_removed", now_unix_nanos(), |object| {
                 object.string("dir", &removed.dir);

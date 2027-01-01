@@ -26,14 +26,30 @@ impl OlderClients {
 
     /// Whether such a client process is alive.
     pub fn any_alive(&self) -> io::Result<bool> {
+        self.any_started_before(self.started)
+    }
+
+    /// Whether any client process of this binary is alive, whatever its age.
+    pub fn any_client_alive(&self) -> io::Result<bool> {
+        self.any_started_before(u64::MAX)
+    }
+
+    fn any_started_before(&self, cutoff: u64) -> io::Result<bool> {
         for entry in std::fs::read_dir(&self.proc_root)? {
             let entry = entry?;
             let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse::<u32>().ok()) else {
                 continue;
             };
-            match is_older_client(&self.proc_root, pid, &self.exe, self.started) {
-                Ok(true) => return Ok(true),
-                Ok(false) => {}
+            match client_start(&self.proc_root, pid, &self.exe) {
+                Ok(Some(Ok(started))) => {
+                    if started < cutoff {
+                        return Ok(true);
+                    }
+                }
+                Ok(Some(Err(error))) if error.kind() == io::ErrorKind::NotFound => {}
+                // A client whose start time cannot be read counts as alive.
+                Ok(Some(Err(_))) => return Ok(true),
+                Ok(None) => {}
                 // The process ended while it was being read, or it belongs to
                 // another user and cannot be this daemon's client.
                 Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) => {}
@@ -44,27 +60,19 @@ impl OlderClients {
     }
 }
 
-fn is_older_client(proc_root: &Path, pid: u32, own_exe: &Path, daemon_started: u64) -> io::Result<bool> {
+/// None for a process that is not this binary running `client`; Some for its
+/// start ticks, which may be unreadable.
+fn client_start(proc_root: &Path, pid: u32, own_exe: &Path) -> io::Result<Option<io::Result<u64>>> {
     if std::fs::read_link(proc_root.join(format!("{pid}/exe")))? != own_exe {
-        return Ok(false);
+        return Ok(None);
     }
     let cmdline = std::fs::read(proc_root.join(format!("{pid}/cmdline")))?;
     let mut args = cmdline.split(|&byte| byte == 0);
     args.next();
     if args.next() != Some(b"client".as_slice()) {
-        return Ok(false);
+        return Ok(None);
     }
-    Ok(started_before(process_start_ticks(proc_root, pid), daemon_started))
-}
-
-/// A process whose start time cannot be read counts as an older client; one
-/// that no longer exists is not unreadable.
-fn started_before(started: io::Result<u64>, daemon_started: u64) -> bool {
-    match started {
-        Ok(started) => started < daemon_started,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(_) => true,
-    }
+    Ok(Some(process_start_ticks(proc_root, pid)))
 }
 
 fn process_start_ticks(proc_root: &Path, pid: impl std::fmt::Display) -> io::Result<u64> {
