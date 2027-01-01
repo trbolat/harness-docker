@@ -140,9 +140,8 @@ append-only membership log per worktree in `w/`. An action's metadata file
 not depend on how many worktrees used the entry. Which worktrees use which
 recorded action lives in the logs: a log's first line is its worktree root as
 a JSON string, and every further line is one action ID in hex. The daemon
-keeps a map from root to log path, creates a new log with `files::create_temp`
-when the root first needs one, and opens the log only to append one line with
-one write, so no file handles are kept across append calls.
+creates a root's log when the root first needs one, and opens it only to
+append one line with one write, so no file handles are kept between appends.
 
 A line is appended when an entry becomes recorded (one line in the log of
 each of its worktrees) and when a recorded entry gains a worktree it did not
