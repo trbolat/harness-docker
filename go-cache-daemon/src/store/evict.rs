@@ -20,6 +20,14 @@ impl Locked<'_> {
     /// too little under the hard cap. It evicts towards the soft cap and goes
     /// over it only once nothing unpinned is left. It may release the mutex.
     pub(super) fn reserve_ram(&mut self, size: i64) -> bool {
+        if self.reserve_under_hard_cap(size) {
+            return true;
+        }
+        self.note_hard_cap(size);
+        false
+    }
+
+    fn reserve_under_hard_cap(&mut self, size: i64) -> bool {
         let (soft_cap, hard_cap) = (self.store.ram_max, self.store.ram_hard_max);
         while self.ram_bytes + self.ram_reserved + size > soft_cap {
             // Evicting cannot help a body that does not fit beside the pinned
@@ -40,8 +48,11 @@ impl Locked<'_> {
 
     fn trim_ram(&mut self) {
         while self.ram_bytes + self.ram_reserved > self.store.ram_max {
-            let Some(victim) = self.ram_queue.next() else { return };
+            let Some(victim) = self.ram_queue.next() else { break };
             self.evict_from_ram(victim);
+        }
+        if self.ram_bytes + self.ram_reserved <= self.store.ram_max {
+            self.end_hard_cap_episode();
         }
     }
 
@@ -87,6 +98,9 @@ impl Locked<'_> {
     }
 
     fn drop_evicted(&mut self, id: OutputId) {
+        if let Some(size) = self.outputs.get(&id).map(|output| output.size) {
+            self.counters.dropped_on_evict_bytes += size;
+        }
         for action in self.actions_of(id) {
             self.drop_evicted_entry(action);
         }

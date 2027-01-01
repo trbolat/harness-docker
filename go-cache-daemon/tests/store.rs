@@ -5,7 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use go_cache_daemon::policy::Admission;
-use go_cache_daemon::store::{ActionId, Config, HintMode, HintResult, Lease, OutputId, Store};
+use go_cache_daemon::store::{ActionId, Config, HintMode, HintResult, Lease, OutputId, Store, StoreEventKind};
 use support::Scratch;
 
 #[derive(Clone)]
@@ -464,4 +464,31 @@ fn requests_of_many_connections(settings: Settings) {
     let hard_cap = settings.ram_max + settings.ram_headroom;
     assert!(snapshot.counters.ram_peak_bytes <= hard_cap, "{snapshot:?}");
     assert!(snapshot.ram_bytes <= settings.ram_max && snapshot.disk_bytes <= settings.disk_max, "{snapshot:?}");
+}
+
+#[test]
+fn a_refused_promotion_reaches_the_hard_cap_without_a_spill() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, SOFT_CAPPED);
+    put_released(&store, "cold1", &body("a", 60));
+    put_released(&store, "cold2", &body("b", 60));
+    let (first, second) = (store.new_lease("/w"), store.new_lease("/w"));
+    put(&store, &first, "pinned1", &body("p", 60));
+    put(&store, &second, "pinned2", &body("q", 60));
+
+    let lease = store.new_lease("/w");
+    let hit = store.get(&lease, action("cold1")).unwrap().expect("a hit");
+    store.release(&lease);
+
+    assert!(Path::new(&hit.path).starts_with(scratch.0.join("disk")), "{}", hit.path);
+    let snapshot = store.snapshot();
+    assert_eq!((snapshot.counters.spill_count, snapshot.counters.spill_bytes), (0, 0));
+    let events = store.take_events();
+    assert_eq!(events.len(), 1);
+    match &events[0].kind {
+        StoreEventKind::HardCapReached { bytes, ram_bytes, pinned_bytes } => {
+            assert_eq!((*bytes, *ram_bytes, *pinned_bytes), (60, 120, 120));
+        }
+        _ => panic!("not a hard cap event"),
+    }
 }

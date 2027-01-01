@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -19,9 +19,13 @@ pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn new() -> Scratch {
+        Scratch::under(&scratch_root())
+    }
+
+    pub fn under(root: &Path) -> Scratch {
         static SEQUENCE: AtomicU64 = AtomicU64::new(0);
         let name = format!("{}-{}", std::process::id(), SEQUENCE.fetch_add(1, Ordering::Relaxed));
-        let dir = scratch_root().join(name);
+        let dir = root.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         Scratch(dir)
     }
@@ -56,9 +60,9 @@ pub fn daemon_flags(scratch: &Scratch) -> Vec<(&'static str, String)> {
         ("hint-mode", "drop".into()),
         ("promote-on-disk-hit", "true".into()),
         ("watch-worktrees", "none".into()),
-        ("stats-log", "none".into()),
         ("stats-interval", "1s".into()),
         ("flush-on-shutdown", "false".into()),
+        ("log-dir", scratch.path("log")),
     ]
     .into()
 }
@@ -145,4 +149,31 @@ impl Drop for Daemon {
             let _ = self.child.wait();
         }
     }
+}
+
+fn log_lines(log_dir: &Path, prefix: &str) -> Vec<go_cache_daemon::json::Value> {
+    let dir = log_dir.join(go_cache_daemon::os::hostname().unwrap());
+    let mut lines = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        if !(name.starts_with(prefix) && name.ends_with(".jsonl")) {
+            continue;
+        }
+        for line in std::fs::read_to_string(&path).unwrap().lines() {
+            lines.push(go_cache_daemon::json::parse(line).unwrap());
+        }
+    }
+    lines.sort_by_key(|line| line.int("t").unwrap());
+    lines
+}
+
+/// Every event of every writer in `log_dir`, merged by `t`.
+pub fn log_events(log_dir: &Path) -> Vec<go_cache_daemon::json::Value> {
+    log_lines(log_dir, "events")
+}
+
+/// Every stats line in `log_dir`, in time order.
+pub fn log_stats(log_dir: &Path) -> Vec<go_cache_daemon::json::Value> {
+    log_lines(log_dir, "stats")
 }

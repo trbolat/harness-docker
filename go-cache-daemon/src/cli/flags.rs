@@ -1,6 +1,7 @@
 //! The parts of Go's flag package the command line relies on.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use super::Failure;
 
@@ -147,6 +148,15 @@ impl FlagSet {
         crate::duration::parse(&self.flags[name].value).expect("a formatted duration")
     }
 
+    pub fn positive_duration(&self, name: &str) -> Result<Duration, String> {
+        let nanos = self.duration(name);
+        if nanos <= 0 {
+            let value = crate::duration::format(nanos);
+            return Err(format!("--{name} {value}: want a positive duration"));
+        }
+        Ok(Duration::from_nanos(nanos.unsigned_abs()))
+    }
+
     /// Replaces a value, so the echoed one is what was used.
     pub fn replace(&mut self, name: &str, value: String) {
         if let Some(flag) = self.flags.get_mut(name) {
@@ -158,7 +168,12 @@ impl FlagSet {
         &self.args
     }
 
+    /// The settings the usage text shows, without the test-only flags.
     pub fn values(&self) -> BTreeMap<String, String> {
-        self.flags.iter().map(|(name, flag)| (name.to_string(), flag.value.clone())).collect()
+        self.flags
+            .iter()
+            .filter(|(name, _)| !name.starts_with(HIDDEN_PREFIX))
+            .map(|(name, flag)| (name.to_string(), flag.value.clone()))
+            .collect()
     }
 }

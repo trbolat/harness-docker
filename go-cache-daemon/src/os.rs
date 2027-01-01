@@ -79,6 +79,18 @@ pub fn working_dir() -> io::Result<PathBuf> {
     std::env::current_dir()
 }
 
+/// The container's hostname, as `/proc` names it. The name has to be one normal
+/// path component, since it becomes a directory name.
+pub fn hostname() -> io::Result<String> {
+    let text = std::fs::read_to_string("/proc/sys/kernel/hostname")?;
+    let name = text.trim_end_matches('\n');
+    let mut components = Path::new(name).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => Ok(name.to_owned()),
+        _ => Err(io::Error::other(format!("hostname {name:?} is not one path component"))),
+    }
+}
+
 /// Go's filepath.Abs.
 pub fn absolute(path: &str) -> io::Result<PathBuf> {
     let path = Path::new(path);

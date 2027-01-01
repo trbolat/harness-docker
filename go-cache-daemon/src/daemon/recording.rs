@@ -1,32 +1,48 @@
-//! Samples the stats and flushes the stats log.
+//! Samples the stats into the log file.
 
 use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::Daemon;
 use super::background::Background;
-
-const FLUSH_EVERY: Duration = Duration::from_secs(1);
+use crate::json::Object;
+use crate::timestamp::now_unix_nanos;
 
 pub(super) fn start(daemon: Arc<Daemon>, sample_every: Duration) -> Background {
     Background::start(move |stopped| {
-        let mut flush = Instant::now() + FLUSH_EVERY;
-        let mut sample = Instant::now() + sample_every;
-        loop {
-            let wait = flush.min(sample).saturating_duration_since(Instant::now());
-            if stopped.recv_timeout(wait) != Err(RecvTimeoutError::Timeout) {
-                return;
-            }
-            let now = Instant::now();
-            if now >= flush {
-                daemon.stats_log.flush();
-                flush = now + FLUSH_EVERY;
-            }
-            if now >= sample {
-                daemon.sample_stats();
-                sample = now + sample_every;
-            }
+        while stopped.recv_timeout(sample_every) == Err(RecvTimeoutError::Timeout) {
+            daemon.record_stats();
         }
     })
+}
+
+impl Daemon {
+    pub fn record_stats(&self) {
+        let store = self.store.snapshot();
+        let sessions = self.sessions.lock().unwrap();
+        let activity = &sessions.activity;
+        let mut object = Object::new();
+        object.int("t", now_unix_nanos());
+        object.int("ram_bytes", store.ram_bytes);
+        object.int("ram_soft_max", store.ram_soft_max);
+        object.int("ram_hard_max", store.ram_hard_max);
+        object.float("ram_over_soft_seconds", store.ram_over_soft_seconds);
+        object.int("ram_hard_peak_bytes", store.ram_hard_peak_bytes);
+        object.int("spill_count", store.counters.spill_count);
+        object.int("spill_bytes", store.counters.spill_bytes);
+        object.int("disk_bytes", store.disk_bytes);
+        object.int("disk_bytes_written", store.counters.disk_bytes_written);
+        object.int("hits_ram", store.counters.hits_ram);
+        object.int("hits_disk", store.counters.hits_disk);
+        object.int("misses", store.counters.misses);
+        object.int("pinned_bytes", store.pinned_bytes);
+        object.int("connections", activity.clients_live);
+        object.int("connections_total", activity.clients_total);
+        object.int("rpc_errors", activity.rpc_errors);
+        let line = object.line();
+        if let Err(error) = self.stats_log.append(&line) {
+            eprintln!("stats log: {error}");
+        }
+    }
 }

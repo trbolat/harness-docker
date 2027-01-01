@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use go_cache_daemon::store::OutputId;
 use go_cache_daemon::wire::{Conn, Hello, Op, Request, Response};
-use support::{Daemon, Scratch};
+use support::{Daemon, Scratch, log_events};
 
 fn hello_from(worktree: &str) -> Request {
     let hello = Hello { pid: 7, cwd: worktree.into(), worktree: worktree.into(), session: "session".into() };
@@ -184,4 +184,11 @@ fn the_watcher_forgets_a_removed_worktree_once_nobody_is_in_it() {
     assert!(get(&next, 1).miss && !get(&next, 2).miss);
     close(&next);
     daemon.shutdown();
+    let dropped: Vec<_> = log_events(Path::new(&scratch.path("log")))
+        .into_iter()
+        .filter(|event| event.string("event").unwrap() == "worktree_drop")
+        .collect();
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(dropped[0].string("root").unwrap(), dead);
+    assert_eq!((dropped[0].int("entries").unwrap(), dropped[0].int("bytes").unwrap()), (1, 9));
 }

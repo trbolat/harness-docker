@@ -4,6 +4,7 @@
 mod evict;
 mod flush;
 mod get;
+mod hardcap;
 mod hint;
 mod lease;
 mod plainfile;
@@ -22,7 +23,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
+pub use flush::TierMoves;
 pub use get::Hit;
+pub use hardcap::{StoreEvent, StoreEventKind};
 pub use hint::HintResult;
 pub use lease::Lease;
 pub use snapshot::{Counters, Snapshot};
@@ -101,6 +104,11 @@ impl Store {
             std::fs::create_dir_all(dir)?;
         }
         Ok(())
+    }
+
+    /// The store activities recorded since the last call.
+    pub fn take_events(&self) -> Vec<StoreEvent> {
+        std::mem::take(&mut self.lock().events)
     }
 
     /// Where clients write the bodies they put.

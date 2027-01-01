@@ -16,6 +16,7 @@ pub(super) struct Activity {
     rtt_put: Histogram,
     client_cpu_seconds: f64,
     pub watch_removed_worktrees: i64,
+    pub rpc_errors: i64,
 }
 
 impl Activity {
@@ -28,6 +29,7 @@ impl Activity {
         object.raw("client_rtt_put", &self.rtt_put.to_json());
         object.float("client_cpu_seconds", self.client_cpu_seconds);
         object.int("watch_removed_worktrees", self.watch_removed_worktrees);
+        object.int("rpc_errors", self.rpc_errors);
     }
 }
 
@@ -48,7 +50,11 @@ impl Daemon {
                 self.write_stats(&mut report)?;
                 report.finish()
             }
-            Op::ForgetWorktree => self.store.forget_worktree(&request.root).to_json(),
+            Op::ForgetWorktree => {
+                let result = self.store.forget_worktree(&request.root);
+                self.record_worktree_drop(&request.root, &result);
+                result.to_json()
+            }
             Op::Shutdown => return Ok(Response::default()),
             other => return Err(format!("unknown operation {:?}", other.name())),
         };
@@ -69,13 +75,7 @@ impl Daemon {
         Ok(())
     }
 
-    pub fn sample_stats(&self) {
-        let mut fields = Object::new();
-        if let Err(error) = self.write_stats(&mut fields) {
-            return eprintln!("sample the stats: {error}");
-        }
-        let fields = fields.line();
-        self.stats_log.append(|unix_nanos| format!("{{\"t\":{unix_nanos},{}", &fields[1..]));
-        self.stats_log.flush();
+    pub(super) fn record_rpc_error(&self) {
+        self.sessions.lock().unwrap().activity.rpc_errors += 1;
     }
 }

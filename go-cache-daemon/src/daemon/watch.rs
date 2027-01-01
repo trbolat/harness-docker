@@ -28,22 +28,26 @@ impl Daemon {
     }
 
     /// Holds the sessions' mutex throughout, so no connection from the root can
-    /// begin between the check and the forgetting.
+    /// begin between the check and the forgetting. The log line is written
+    /// after the mutex is released so it cannot hold up a hello.
     fn forget_if_removed(&self, root: &str) {
-        let mut sessions = self.sessions.lock().unwrap();
-        if sessions.roots.get(root).is_some_and(|&live| live > 0) {
-            return;
-        }
-        match std::fs::metadata(root) {
-            Ok(_) => return,
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                return eprintln!("watch worktree {root}: {error}");
+        let result = {
+            let mut sessions = self.sessions.lock().unwrap();
+            if sessions.roots.get(root).is_some_and(|&live| live > 0) {
+                return;
             }
-            Err(_) => {}
-        }
-        let result = self.store.forget_worktree(root);
-        sessions.roots.remove(root);
-        sessions.activity.watch_removed_worktrees += 1;
-        eprintln!("worktree {root} is gone: {result:?}");
+            match std::fs::metadata(root) {
+                Ok(_) => return,
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return eprintln!("watch worktree {root}: {error}");
+                }
+                Err(_) => {}
+            }
+            let result = self.store.forget_worktree(root);
+            sessions.roots.remove(root);
+            sessions.activity.watch_removed_worktrees += 1;
+            result
+        };
+        self.record_worktree_drop(root, &result);
     }
 }

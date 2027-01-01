@@ -25,7 +25,7 @@ impl Trimming {
     pub fn start(daemon: Arc<Daemon>, requests: mpsc::Receiver<Trim>) -> Trimming {
         Trimming(thread::spawn(move || {
             while let Ok(Trim::Pass) = requests.recv() {
-                daemon.store.trim_ram();
+                daemon.trim_ram();
             }
         }))
     }

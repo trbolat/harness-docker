@@ -23,27 +23,32 @@ const DEFINED: &[(&str, Kind, &str)] = &[
     ("hint-mode", Kind::Text, "what forget-worktree does: drop|demote"),
     ("promote-on-disk-hit", Kind::Bool, "true|false: copy a disk hit into RAM"),
     ("watch-worktrees", Kind::Text, "how often to look for removed worktrees and forget them: <dur>|none"),
-    ("stats-log", Kind::Text, "file the stats samples are appended to, or none"),
     ("stats-interval", Kind::Duration, "time between two stats samples"),
     ("flush-on-shutdown", Kind::Bool, "true|false: write the admitted RAM entries to disk on a clean shutdown"),
+    ("log-dir", Kind::Text, "directory the daemon writes its stats and events under"),
     ("inject-delay", Kind::Duration, "test only: delay every get and put"),
     ("inject-write-back-delay", Kind::Duration, "test only: delay every write-back"),
 ];
 
 pub(super) fn run(args: &[String], signalled: UnixStream) -> Result<(), Failure> {
+    let config = config_from(args)?;
+    crate::daemon::run(config, signalled)?;
+    Ok(())
+}
+
+pub(super) fn config_from(args: &[String]) -> Result<Config, Failure> {
     let mut flags = FlagSet::new("daemon", DEFINED);
     flags.parse(args)?;
     flags.require_only_flags()?;
-    let stats_interval = flags.duration("stats-interval");
-    if stats_interval <= 0 {
-        let interval = crate::duration::format(stats_interval);
-        return Err(Failure::Failed(format!("stats interval {interval}: want a positive duration")));
-    }
+    let stats_interval = flags.positive_duration("stats-interval")?;
     let mut errors = Vec::new();
     let store = store_config(&mut flags, &mut errors);
     let watch_worktrees =
         collect_error(duration_or_none("watch-worktrees", flags.text("watch-worktrees")), &mut errors);
-    let (Some(store), Some(watch_worktrees), true) = (store, watch_worktrees, errors.is_empty()) else {
+    let log_dir = collect_error(absolute(&mut flags, "log-dir"), &mut errors);
+    let (Some(store), Some(watch_worktrees), Some(log_dir), true) =
+        (store, watch_worktrees, log_dir, errors.is_empty())
+    else {
         return Err(Failure::Failed(format!("flags: {}", errors.join("\n"))));
     };
     if store.ram_hard_max < store.ram_max {
@@ -55,15 +60,14 @@ pub(super) fn run(args: &[String], signalled: UnixStream) -> Result<(), Failure>
     let config = Config {
         socket: flags.text("socket").into(),
         store,
-        stats_log: flags.text("stats-log").into(),
-        stats_interval: Duration::from_nanos(stats_interval.unsigned_abs()),
+        log_dir,
+        stats_interval,
         flush_on_shutdown: flags.boolean("flush-on-shutdown"),
         inject_delay: injected_delay(&flags, "inject-delay"),
         watch_worktrees,
         flags: flags.values(),
     };
-    crate::daemon::run(config, signalled)?;
-    Ok(())
+    Ok(config)
 }
 
 /// None when a value is invalid, each of which is added to `errors`.

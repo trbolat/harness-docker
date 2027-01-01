@@ -142,6 +142,7 @@ impl Connection {
     fn reply(&self, request: &Request, response: Result<Response, String>) {
         let mut response = response.unwrap_or_else(|error| {
             eprintln!("{}: {error}", request.op.name());
+            self.daemon.record_rpc_error();
             Response { err: error, ..Default::default() }
         });
         response.id = request.id;

@@ -62,6 +62,7 @@ impl Daemon {
         let action = ActionId::from_bytes(&request.action_id)?;
         let response =
             if request.op == Op::Get { self.get(session, action) } else { self.put(session, action, request) };
+        self.record_store_events();
         let mut sessions = self.sessions.lock().unwrap();
         let histogram =
             if request.op == Op::Get { &mut sessions.activity.service_get } else { &mut sessions.activity.service_put };

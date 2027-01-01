@@ -75,7 +75,7 @@ impl Locked<'_> {
         let store = self.store;
         let (spilled, written) = self.unlocked(|| store.disk.pack(tmp_path))?;
         self.count_disk_write(written);
-        self.counters.spill_bytes += written;
+        self.count_spill(written);
         if self.outputs.contains_key(&id) {
             files::remove(&spilled);
             self.counters.dedup_puts += 1;

@@ -2,6 +2,7 @@
 
 mod background;
 mod connection;
+mod events;
 mod recording;
 mod session;
 mod stats;
@@ -17,8 +18,9 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use crate::journal::Journal;
+use crate::logs::{EventLog, LineFile, LogDir, Source};
 use crate::store::{self, Store};
+use background::Background;
 use stats::Activity;
 use trimming::{Trim, Trimming};
 
@@ -28,7 +30,7 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 pub struct Config {
     pub socket: PathBuf,
     pub store: store::Config,
-    pub stats_log: String,
+    pub log_dir: PathBuf,
     pub stats_interval: Duration,
     /// Writes the admitted RAM entries to disk on a clean stop.
     pub flush_on_shutdown: bool,
@@ -42,7 +44,8 @@ pub struct Config {
 
 struct Daemon {
     store: Store,
-    stats_log: Journal,
+    stats_log: LineFile,
+    events: EventLog,
     inject_delay: Duration,
     flags: BTreeMap<String, String>,
     stop: mpsc::Sender<Stop>,
@@ -78,15 +81,18 @@ impl Drop for SocketFile {
 pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     let listener = listen(&config.socket).map_err(|e| e.to_string())?;
     let socket_file = SocketFile(config.socket.clone());
+    let log_dir = LogDir::open(&config.log_dir).map_err(|e| format!("log directory: {e}"))?;
+    let stats_log = log_dir.stats().map_err(|e| format!("stats log: {e}"))?;
+    let events = log_dir.events(Source::Daemon).map_err(|e| format!("events log: {e}"))?;
     // Opened only once the socket is ours: it empties the RAM tier, which a
     // running daemon would still be serving.
     let store = Store::open(config.store).map_err(|e| format!("open the store: {e}"))?;
-    let stats_log = Journal::open(&config.stats_log).map_err(|e| format!("stats log: {e}"))?;
     let (stop, stopped) = mpsc::channel();
     let (trim_requests, asked_trims) = trimming::channel();
     let daemon = Arc::new(Daemon {
         store,
         stats_log,
+        events,
         inject_delay: config.inject_delay,
         flags: config.flags,
         stop: stop.clone(),
@@ -101,9 +107,13 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
             let _ = signal_stop.send(Stop::Requested);
         }
     });
+    daemon.record_start();
     // The stats log is kept up through the drain and the flush.
     let recording = recording::start(daemon.clone(), config.stats_interval);
-    let watching = config.watch_worktrees.map(|every| watch::start(daemon.clone(), every));
+    let mut housekeeping: Vec<Background> = Vec::new();
+    if let Some(every) = config.watch_worktrees {
+        housekeeping.push(watch::start(daemon.clone(), every));
+    }
     // Clients closing during the drain still ask for a trim.
     let trimming = Trimming::start(daemon.clone(), asked_trims);
     let closing = Arc::new(AtomicBool::new(false));
@@ -116,13 +126,12 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     match stopped.recv() {
         Ok(Stop::Requested) => {}
         Ok(Stop::AcceptFailed(error)) => {
-            if let Some(watching) = watching {
-                watching.stop();
+            for thread in housekeeping {
+                thread.stop();
             }
             trimming.stop(&daemon);
             recording.stop();
-            let closed = daemon.close_journals().err().map(|e| format!("\n{e}")).unwrap_or_default();
-            return Err(format!("accept: {error}{closed}"));
+            return Err(format!("accept: {error}"));
         }
         Err(error) => return Err(format!("wait for a stop: {error}")),
     }
@@ -132,21 +141,21 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     accepting.join().map_err(|_| "the accepting thread panicked".to_owned())?;
     drop(socket_file);
 
-    if let Some(watching) = watching {
-        watching.stop();
+    for thread in housekeeping {
+        thread.stop();
     }
     daemon.drain();
     // No write-back may be under way when the daemon exits, and the last closes
     // may not have asked for their trim yet.
     trimming.stop(&daemon);
-    daemon.store.trim_ram();
-    if config.flush_on_shutdown {
-        daemon.store.flush();
-    }
+    daemon.trim_ram();
+    let flushed = if config.flush_on_shutdown { daemon.store.flush() } else { store::TierMoves::default() };
+    daemon.record_store_events();
     recording.stop();
     // The last sample is the only one that shows what the flush wrote.
-    daemon.sample_stats();
-    daemon.close_journals()
+    daemon.record_stats();
+    daemon.record_exit(flushed);
+    Ok(())
 }
 
 /// Takes the socket over from a daemon that died without removing it.
@@ -180,10 +189,6 @@ impl Daemon {
                 }
             }
         }
-    }
-
-    fn close_journals(&self) -> Result<(), String> {
-        self.stats_log.close()
     }
 
     fn drain(&self) {

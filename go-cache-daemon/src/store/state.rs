@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Condvar, Mutex, MutexGuard};
 
+use super::hardcap::{HardCapEpisode, StoreEvent};
 use super::queue::{Queue, Rank};
 use super::softcap::SoftCapExcess;
 use super::types::{IdMap, IdSet};
@@ -61,6 +62,8 @@ pub(super) struct State {
     pub write_backs: u32,
     pub forgotten: HashSet<String>,
     pub dropped_by_hint: HashMap<ActionId, i64>,
+    pub hard_cap_episode: Option<HardCapEpisode>,
+    pub events: Vec<StoreEvent>,
     pub counters: Counters,
 }
 
@@ -81,6 +84,8 @@ impl State {
             write_backs: 0,
             forgotten: HashSet::new(),
             dropped_by_hint: HashMap::new(),
+            hard_cap_episode: None,
+            events: Vec::new(),
             counters: Counters::default(),
         }
     }
