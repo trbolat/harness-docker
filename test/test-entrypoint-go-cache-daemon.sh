@@ -93,30 +93,14 @@ daemon_settings=(
 # variables into this test's own environment, and an inherited value would mask
 # a missing-variable failure. errexit is explicit because a subshell would
 # ignore it inside an if condition.
-daemon_variables=(GO_CACHE_DAEMON GO_CACHE_DAEMON_SOCKET GO_CACHE_DAEMON_RAM_DIR
-  GO_CACHE_DAEMON_RAM_SOFT_MAX GO_CACHE_DAEMON_RAM_HARD_MAX GO_CACHE_DAEMON_DISK_DIR
-  GO_CACHE_DAEMON_DISK_MAX GO_CACHE_DAEMON_ADMIT GO_CACHE_DAEMON_HINT_MODE
-  GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT GO_CACHE_DAEMON_WATCH_WORKTREES
-  GO_CACHE_DAEMON_IDLE_SHRINK GO_CACHE_DAEMON_STATS_INTERVAL
-  GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN GO_CACHE_DAEMON_LOG_DIR
-  GO_CACHE_DAEMON_FALLBACK_DIR GO_CACHE_DAEMON_RPC_TIMEOUT)
 unset_args=()
-for var in "${daemon_variables[@]}"; do unset_args+=(-u "$var"); done
+for kv in "${daemon_settings[@]}"; do unset_args+=(-u "${kv%%=*}"); done
 
 run_hook() { # [VAR=value ...]
   : > "$GOSU_LOG"; : > "$DAEMON_LOG"; : > "$INSTALL_LOG"
   env "${unset_args[@]}" PATH="$FAKE_BIN:$PATH" HOST_USER=tester \
     GOSU_LOG="$GOSU_LOG" DAEMON_LOG="$DAEMON_LOG" INSTALL_LOG="$INSTALL_LOG" \
     FAKE_DAEMON="$FAKE_BIN/go-cache-daemon" "$@" \
-    bash -euo pipefail -c '. "$1"; wait' _ "$HELPER"
-}
-
-# The truly-unset case a plain `docker run` without -e produces.
-run_hook_without_variables() {
-  : > "$GOSU_LOG"; : > "$DAEMON_LOG"; : > "$INSTALL_LOG"
-  env "${unset_args[@]}" PATH="$FAKE_BIN:$PATH" HOST_USER=tester \
-    GOSU_LOG="$GOSU_LOG" DAEMON_LOG="$DAEMON_LOG" INSTALL_LOG="$INSTALL_LOG" \
-    FAKE_DAEMON="$FAKE_BIN/go-cache-daemon" \
     bash -euo pipefail -c '. "$1"; wait' _ "$HELPER"
 }
 
@@ -139,7 +123,7 @@ err="$TMP_ROOT/hook.err"
 
 # No GO_CACHE_DAEMON: the hook is a silent no-op, so the entrypoint reaches its
 # exec and the container starts without the daemon.
-if run_hook_without_variables 2> "$err" && [[ ! -s "$err" ]] \
+if run_hook 2> "$err" && [[ ! -s "$err" ]] \
    && [[ ! -s "$GOSU_LOG" && ! -s "$DAEMON_LOG" && ! -s "$INSTALL_LOG" ]]; then
   ok "unset GO_CACHE_DAEMON: silent no-op, no gosu or install call"
 else

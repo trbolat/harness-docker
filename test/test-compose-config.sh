@@ -59,28 +59,8 @@ if grep -Fq 'MISE_TRUSTED_CONFIG_PATHS' Dockerfile; then exit 1; fi
 # daemon environment with every default setting, the fixed paths, GOCACHEPROG
 # and TINI_KILL_PROCESS_GROUP, and the switch reaches the build as an arg. The
 # image itself carries none of these variables.
-render_daemon_override() { # VAR=value... -> the toolchain compose override
-  (
-    export HOST_HOME="$home" HOME="$home"
-    unset GO_TOOLCHAIN RUST_TOOLCHAIN GO_VERSION RUST_VERSION EXTRA_GO_PACKAGES EXTRA_CARGO_PACKAGES \
-      JAVA_TOOLCHAIN JAVA_VERSION E2E_BROWSER_TOOLCHAIN BROWSER_VERSION \
-      SECURITY_TOOLCHAIN SECURITY_VERSION OBSERVABILITY_TOOLCHAIN OBSERVABILITY_VERSION \
-      GO_CACHE_DAEMON GO_CACHE_DAEMON_VERSION \
-      GO_CACHE_DAEMON_SOCKET GO_CACHE_DAEMON_RAM_DIR GO_CACHE_DAEMON_RAM_SOFT_MAX \
-      GO_CACHE_DAEMON_RAM_HARD_MAX GO_CACHE_DAEMON_DISK_DIR GO_CACHE_DAEMON_DISK_MAX \
-      GO_CACHE_DAEMON_ADMIT GO_CACHE_DAEMON_HINT_MODE GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT \
-      GO_CACHE_DAEMON_WATCH_WORKTREES GO_CACHE_DAEMON_IDLE_SHRINK \
-      GO_CACHE_DAEMON_STATS_INTERVAL GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN \
-      GO_CACHE_DAEMON_LOG_DIR GO_CACHE_DAEMON_FALLBACK_DIR GO_CACHE_DAEMON_RPC_TIMEOUT \
-      GOPATH CARGO_HOME SCCACHE SCCACHE_DIR SCCACHE_CACHE_SIZE RUSTUP_SANDBOX_DIR \
-      SLACKCLI_TOOL SLACKCLI_VERSION MISE_TOOL MISE_VERSION
-    for kv in "$@"; do export "${kv?}"; done
-    # shellcheck source=bin/lib/toolchains.sh
-    source "$ROOT/bin/lib/toolchains.sh"
-    printf '%s\n' "$(toolchain_compose_yaml)"
-  )
-}
-render_daemon_override GO_CACHE_DAEMON=yes > "$TMP/daemon-override.yml"
+env -i PATH="$PATH" HOME="$home" HOST_HOME="$home" GO_CACHE_DAEMON=yes \
+  bash -euo pipefail -c 'source "$1"; toolchain_compose_yaml' _ "$ROOT/bin/lib/toolchains.sh" > "$TMP/daemon-override.yml"
 env -i "${common[@]}" GO_CACHE_DAEMON=yes docker compose --env-file /dev/null \
   -f docker-compose.yml -f "$TMP/daemon-override.yml" config > "$TMP/daemon"
 for entry in \
