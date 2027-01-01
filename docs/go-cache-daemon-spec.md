@@ -49,14 +49,19 @@ when `GO_CACHE_DAEMON=yes`. The binary is installed as
   restarts it, and on SIGTERM forwards the signal and waits for the daemon's
   shutdown flush.
 
-`supervise --check <flags>` only validates the flags and exits non-zero naming
-the bad one; the entrypoint runs it before starting the supervisor, so a bad
-setting stops the container start.
+`supervise --check <flags>` and `client --check <flags>` only validate the
+daemon's and the client's flags and exit non-zero naming the bad one; the
+entrypoint runs both before starting the supervisor, so a bad setting stops
+the container start.
 
 The entrypoint starts one daemon per container as the host user: the RAM tier
-lives on `/tmp` (tmpfs) and the disk tier under `$HOST_HOME/.cache`. A single
-tier shared across containers was not built; the measured design is one daemon
-per container. The controller mounts and shares no cache directory for it.
+lives on a tmpfs of its own at `/tmp/go-cache-daemon`, mounted by the compose
+override and sized to the RAM hard cap plus 2 GB (8 GB by default), and the
+disk tier lives under `$HOST_HOME/.cache`. The tmpfs is mounted `noexec`: no
+file below it is executed. The entrypoint refuses a RAM directory that is not
+on a tmpfs. A single tier shared across containers was not built; the measured
+design is one daemon per container. The controller mounts and shares no cache
+directory for it.
 
 ### Supervisor
 
@@ -74,13 +79,14 @@ log directory stops it before any daemon starts.
 
 Every daemon setting is explicit; none is defaulted inside the binary. The
 controller applies the defaults and passes every variable into the container
-only when `GO_CACHE_DAEMON=yes`; the binary validates the values at start.
+only when `GO_CACHE_DAEMON=yes`; it parses only the RAM hard cap, to size the
+tmpfs, and the binary validates the values at start.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `GO_CACHE_DAEMON` | `no` | switches the daemon, `GOCACHEPROG` and the environment on |
 | `GO_CACHE_DAEMON_RAM_SOFT_MAX` | `4GB` | RAM tier soft cap; eviction starts above it |
-| `GO_CACHE_DAEMON_RAM_HARD_MAX` | `6GB` | RAM tier hard cap; new bodies spill to disk once it is reached |
+| `GO_CACHE_DAEMON_RAM_HARD_MAX` | `6GB` | RAM tier hard cap; the tmpfs is this plus 2 GB; new bodies spill to disk once it is reached |
 | `GO_CACHE_DAEMON_DISK_MAX` | `20GB` | disk tier cap |
 | `GO_CACHE_DAEMON_ADMIT` | `size_lt:1MB` | entries under this size are admitted to disk; only `size_lt:<size>` is accepted |
 | `GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT` | `true` | promote a disk hit back into RAM |
@@ -160,7 +166,9 @@ are deleted, and a worktree built in again afterwards is recorded again in a
 new log. At start the daemon restores the metadata first and then reads every
 log, adding each root to the restored entries its lines name; a log with an
 unreadable header or naming no restored action is removed, and a line that is
-not an action ID is skipped.
+not an action ID is skipped. The worktree watcher also watches these restored
+roots, so a worktree removed after a restart drops its entries even when no
+build runs in it again.
 
 ### Compose environment and shutdown
 
@@ -172,19 +180,28 @@ GOCACHEPROG=/usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/
 TINI_KILL_PROCESS_GROUP=1
 ```
 
-and `stop_grace_period: 30s` on the harness service.
+and `stop_grace_period: 30s` on the harness service. It also mounts a tmpfs at
+`/tmp/go-cache-daemon` with `rw,noexec,nosuid,nodev` and `mode=1777`, sized to
+`GO_CACHE_DAEMON_RAM_HARD_MAX` plus 2 GB, parsed with the daemon's byte-size
+units; an invalid hard cap stops the controller. A user override that mounts a
+tmpfs on `/tmp` keeps its mount beside this one. The words of `GOCACHEPROG`
+are quoted when they contain whitespace or quotes, so Go's splitter keeps a
+path with a space one argument.
 
 `TINI_KILL_PROCESS_GROUP` and `stop_grace_period` are what let `docker stop`
 flush the daemon. Compose's `init` (docker-init) forwards `docker stop`'s
 SIGTERM only to its main child, so without the first the supervisor would be
 SIGKILLed mid-flush; with it the signal reaches the entrypoint's whole process
-group. With the flag on, the entrypoint does not `exec` the CMD: it starts the
-CMD in the background as the host user, traps SIGTERM and SIGINT with a
-handler (not an ignored signal, which the children would inherit), waits for
-the CMD, then waits for the supervisor to finish the daemon's flush and exits
-with the CMD's status. The daemon may wait up to its 10 s client grace before
-flushing, so the override raises Docker's 10 s stop timeout to 30 s. `docker
-stop` therefore lets the daemon flush within 30 s. What it buys is limited:
+group. With the flag on, the entrypoint does not `exec` the CMD: it runs the
+CMD in the foreground as the host user, with a trap that records docker stop's
+group signal, then tells the supervisor to stop if it has not already received
+that signal, waits for the supervisor to finish the daemon's flush and exits
+with the CMD's status. Running in the foreground keeps the command's own
+SIGINT and SIGQUIT dispositions and exit status, which a background job of a
+non-interactive shell loses. The daemon may wait up to its 10 s client grace
+before flushing, so the override raises Docker's 10 s stop timeout to 30 s.
+`docker stop` therefore lets the daemon flush within 30 s. What it buys is
+limited:
 the disk tier lives in the container's writable layer, so only a container
 that is stopped and started again keeps it; `docker compose down` or removing
 the container drops the layer and the disk tier anyway.
@@ -256,8 +273,8 @@ Unix nanoseconds times:
   `hits_disk`, `misses`, `pinned_bytes`, `connections`, `connections_total`,
   `rpc_errors`.
 - `events*.jsonl`: state changes, one whole JSON line per `write` on an
-  `O_APPEND` file. Every line starts with the envelope `t`, `src` (`daemon` or
-  `client`), `pid`, `event`, followed by the event's fields:
+  `O_APPEND` file. Every line starts with the envelope `t`, `src` (`daemon`,
+  `client` or `supervisor`), `pid`, `event`, followed by the event's fields:
 
 | Event | Source | Fields |
 | --- | --- | --- |
@@ -341,6 +358,14 @@ The first version keeps the smallest design that the measurements support:
   in the protocol, a failed put fails the `go` command). The client RPC timeout
   and fallback directory are what keep builds working when the daemon hangs or
   dies; a build then continues uncached rather than failing.
+- Paths handed out by `go list -export` are unprotected once the `go` command
+  that printed them exits: its client held them only for its own lifetime, so
+  a trim, idle shrink or restart may remove them. A tool that reads export
+  data after `go list` exits must run through `go tool`, or with
+  `GOCACHEPROG` unset.
+- Empty outputs and metadata files are outside the disk cap: only non-empty
+  bodies count toward `GO_CACHE_DAEMON_DISK_MAX`, so many empty outputs can
+  accumulate metadata past the cap.
 - A large RAM tier under memory pressure is untested: swap never grew in any
   measurement run. The hard cap and the idle shrink bound what a container can
   hold, not what the host's memory pressure does.
