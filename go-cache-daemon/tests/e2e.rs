@@ -201,11 +201,11 @@ fn a_build_survives_the_daemon_being_killed() {
 fn a_build_survives_a_daemon_slower_than_the_timeout() {
     let _turn = take_turn();
     let scratch = Scratch::new();
-    let daemon = Daemon::start(&scratch, &[("inject-delay", "500ms")]);
+    let daemon = Daemon::start(&scratch, &[("inject-delay", "3s")]);
 
-    let (ok, out) = build(BINARY, &scratch, "binary", "--rpc-timeout 50ms");
+    let (ok, out) = build(BINARY, &scratch, "binary", "--rpc-timeout 1s");
 
-    assert!(ok && out.matches(DEGRADED).count() == 1 && out.contains("no reply within 50ms"), "{out}");
+    assert!(ok && out.matches(DEGRADED).count() == 1 && out.contains("no reply within 1s"), "{out}");
     assert_reference(&scratch, "binary");
     let fallbacks = fallback_events(&scratch);
     assert_eq!(fallbacks.len(), 1);
