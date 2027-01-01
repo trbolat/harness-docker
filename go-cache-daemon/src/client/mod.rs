@@ -98,11 +98,7 @@ impl Client {
             })
             .and_then(|daemon| {
                 let response = daemon
-                    .ask_before(Request { op: Op::Hello, hello: Some(hello), ..Default::default() }, Some(deadline))
-                    .map_err(|cause| match cause {
-                        CallError::Refused(message) => CallError::Unreachable(message),
-                        other => other,
-                    })?;
+                    .ask_before(Request { op: Op::Hello, hello: Some(hello), ..Default::default() }, Some(deadline))?;
                 Ok((daemon, response.tmp_dir))
             });
         let (daemon, tmp_dir) = match greeted {

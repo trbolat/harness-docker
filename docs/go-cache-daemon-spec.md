@@ -274,7 +274,7 @@ Unix nanoseconds times:
 | `fallback` | client | `reason`: `daemon_gone`, `connection_lost`, `rpc_timeout` or `ram_dir_write_failed`; `op`: `hello`, `get`, `put` or `close` |
 
 A client logs at most one `fallback` event per process, and a daemon error
-reply to a request logs none. A daemon that stopped cleanly ends with `exit`;
+reply to a request logs none, a refused `hello` included. A daemon that stopped cleanly ends with `exit`;
 its absence marks an unclean end. Readers merge every `events*.jsonl` file in
 a hostname directory by `t`, so the events can live in one shared file or in
 one file per writer.

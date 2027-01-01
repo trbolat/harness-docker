@@ -5,7 +5,7 @@ mod support;
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -453,6 +453,74 @@ fn a_client_falls_back_when_connecting_exceeds_the_deadline() {
     for filler in fillers {
         let _ = filler.join();
     }
+}
+
+#[test]
+fn a_refused_hello_logs_no_fallback_event() {
+    let scratch = Scratch::new();
+    let listener = UnixListener::bind(scratch.socket()).unwrap();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(stream.try_clone().unwrap());
+        let mut writer = stream;
+        let mut line = String::new();
+        lines.read_line(&mut line).unwrap();
+        let request = go_cache_daemon::json::parse(line.trim_end()).unwrap();
+        let mut response = go_cache_daemon::json::Object::new();
+        response.int("ID", request.int("ID").unwrap());
+        response.string("Err", "busy");
+        writeln!(writer, "{}", response.finish()).unwrap();
+        writer.flush().unwrap();
+        line.clear();
+        lines.read_line(&mut line).unwrap();
+    });
+    let mut child = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.socket(),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "5s",
+            "--log-dir",
+            &scratch.path("log"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    let output_id = [7u8; 32];
+    let id_text = go_cache_daemon::base64::encode(&output_id);
+    writeln!(
+        input,
+        "{{\"ID\":1,\"Command\":\"put\",\"ActionID\":\"{id_text}\",\"OutputID\":\"{id_text}\",\"BodySize\":5}}"
+    )
+    .unwrap();
+    writeln!(input, "\"aGVsbG8=\"").unwrap();
+    input.flush().unwrap();
+    line.clear();
+    output.read_line(&mut line).unwrap();
+    writeln!(input, "{{\"ID\":2,\"Command\":\"close\"}}").unwrap();
+    input.flush().unwrap();
+    line.clear();
+    output.read_line(&mut line).unwrap();
+    drop(input);
+    let finished = child.wait_with_output().unwrap();
+    server.join().unwrap();
+
+    assert!(finished.status.success(), "{}", String::from_utf8_lossy(&finished.stderr));
+    let stored = PathBuf::from(scratch.path("fallback")).join(go_cache_daemon::store::OutputId(output_id).to_string());
+    assert_eq!(std::fs::read(stored).unwrap(), b"hello");
+    let log_dir = scratch.path("log");
+    let log = Path::new(&log_dir);
+    let fallbacks = if log.exists() { events_named(log, "fallback") } else { Vec::new() };
+    assert!(fallbacks.is_empty(), "{fallbacks:?}");
 }
 
 #[test]
