@@ -95,14 +95,10 @@ impl Locked<'_> {
         Ok(())
     }
 
-    /// The size of the body's file, None when there is none.
+    /// The size of the body's file, None when it is missing or damaged.
     fn find_body(&self, meta: &Meta) -> io::Result<Option<i64>> {
         let path = self.store.disk_path(meta.output);
-        match std::fs::metadata(&path) {
-            Ok(file) => Ok(Some(file.len() as i64)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+        if files::has_length(&path, meta.size)? { Ok(Some(meta.size)) } else { Ok(None) }
     }
 
     fn remove_unreferenced_bodies(&self) -> io::Result<()> {

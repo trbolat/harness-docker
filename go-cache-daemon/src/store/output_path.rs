@@ -17,6 +17,9 @@ impl Locked<'_> {
         if self.output(id).in_ram {
             return Ok(store.ram_path(id));
         }
+        if !self.disk_body_is_whole(id)? {
+            return Err(io::Error::other(format!("{} is not a whole body", store.disk_path(id).display())));
+        }
         if !promote {
             return Ok(store.disk_path(id));
         }
@@ -26,6 +29,11 @@ impl Locked<'_> {
         store.promotion_done.notify_all();
         self.requeue(id);
         path
+    }
+
+    fn disk_body_is_whole(&self, id: OutputId) -> io::Result<bool> {
+        let size = self.outputs[&id].size;
+        files::has_length(&self.store.disk_path(id), size)
     }
 
     fn promote(&mut self, id: OutputId) -> io::Result<PathBuf> {

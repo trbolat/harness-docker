@@ -632,3 +632,66 @@ fn emptying_ram_writes_admitted_entries_and_keeps_pinned_files() {
     assert_eq!(get(&store, "pinned"), Some(body("p", 60)), "the pinned entry stayed in RAM");
     store.release(&lease);
 }
+
+#[test]
+fn a_short_disk_body_is_not_restored_and_a_put_replaces_it() {
+    let scratch = Scratch::new();
+    let settings = DEFAULTS.clone();
+    let store = open(&scratch, settings.clone());
+    let content = body("x", 60);
+    put_released(&store, "x", &content);
+    store.flush();
+    drop(store);
+    let disk_body = scratch.0.join("disk/o").join(OutputId(digest(&content)).to_string());
+    assert_eq!(std::fs::read(&disk_body).unwrap().len(), 60);
+    std::fs::write(&disk_body, b"x").unwrap();
+
+    let store = open(&scratch, settings);
+    assert!(get(&store, "x").is_none(), "a short disk body is a hit");
+    let lease = store.new_lease("/w");
+    let path = put(&store, &lease, "x", &content);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), content);
+}
+
+#[test]
+fn a_hit_does_not_hand_out_a_damaged_disk_file() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, Settings { ram_max: 0, ..DEFAULTS });
+    let lease = store.new_lease("/w");
+    let path = put(&store, &lease, "x", &body("x", 60));
+    assert!(Path::new(&path).starts_with(scratch.0.join("disk")));
+    std::fs::write(&path, b"x").unwrap();
+
+    let result = store.get(&lease, action("x"));
+
+    assert!(!matches!(result, Ok(Some(_))), "damaged disk body was a hit");
+}
+
+#[test]
+fn a_put_replaces_a_missing_ram_body() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, DEFAULTS);
+    let content = body("x", 60);
+    let lease = store.new_lease("/w");
+    let first = put(&store, &lease, "x", &content);
+    std::fs::remove_file(&first).unwrap();
+
+    let repaired = put(&store, &lease, "x", &content);
+
+    assert_eq!(std::fs::read_to_string(repaired).unwrap(), content);
+}
+
+#[test]
+fn a_put_replaces_a_short_disk_body() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, Settings { ram_max: 0, ..DEFAULTS });
+    let content = body("x", 60);
+    let lease = store.new_lease("/w");
+    let path = put(&store, &lease, "x", &content);
+    assert!(Path::new(&path).starts_with(scratch.0.join("disk")));
+    std::fs::write(&path, b"x").unwrap();
+
+    let repaired = put(&store, &lease, "x", &content);
+
+    assert_eq!(std::fs::read_to_string(repaired).unwrap(), content);
+}

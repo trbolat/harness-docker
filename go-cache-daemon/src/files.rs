@@ -35,6 +35,16 @@ pub fn remove(path: &Path) {
     }
 }
 
+/// Whether a stored body is still the whole body: the file exists and is
+/// exactly `size` bytes long.
+pub fn has_length(path: &Path, size: i64) -> io::Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(i64::try_from(metadata.len()).ok() == Some(size)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// Copies src into dst and returns the size of dst.
 pub fn transfer(dst: &Path, src: &Path) -> io::Result<i64> {
     let mut input = File::open(src)?;

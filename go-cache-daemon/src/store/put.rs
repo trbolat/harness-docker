@@ -51,8 +51,7 @@ impl Locked<'_> {
     /// Makes the store hold the body, in RAM or, when pinned files leave no
     /// room, on disk. The caller pins it before the mutex is released again.
     fn store_body(&mut self, id: OutputId, size: i64, tmp_path: &Path) -> io::Result<()> {
-        if self.outputs.contains_key(&id) {
-            self.counters.dedup_puts += 1;
+        if self.dedup_existing(id, tmp_path)? {
             return Ok(());
         }
         if !self.make_ram_room(size) {
@@ -60,13 +59,67 @@ impl Locked<'_> {
         }
         // Making room may release the mutex, and another connection may have
         // put the same body since.
-        if self.outputs.contains_key(&id) {
-            self.counters.dedup_puts += 1;
+        if self.dedup_existing(id, tmp_path)? {
             return Ok(());
         }
         std::fs::rename(tmp_path, self.store.ram_path(id))?;
         self.outputs.insert(id, Output { size, ..Output::default() });
         self.set_in_ram(id, true);
+        Ok(())
+    }
+
+    /// True when the body is already indexed and whole; a stored copy that is
+    /// missing or short is replaced from `tmp_path` first.
+    fn dedup_existing(&mut self, id: OutputId, tmp_path: &Path) -> io::Result<bool> {
+        let Some(expected) = self.outputs.get(&id).map(|output| output.size) else { return Ok(false) };
+        if self.body_is_whole(id, expected)? {
+            self.counters.dedup_puts += 1;
+            return Ok(true);
+        }
+        self.repair_body(id, expected, tmp_path)?;
+        if !self.outputs.contains_key(&id) {
+            return Ok(false);
+        }
+        self.counters.dedup_puts += 1;
+        Ok(true)
+    }
+
+    fn body_is_whole(&self, id: OutputId, size: i64) -> io::Result<bool> {
+        let output = &self.outputs[&id];
+        if output.on_disk && !files::has_length(&self.store.disk_path(id), size)? {
+            return Ok(false);
+        }
+        if output.in_ram && !files::has_length(&self.store.ram_path(id), size)? {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn repair_body(&mut self, id: OutputId, size: i64, tmp_path: &Path) -> io::Result<()> {
+        let (in_ram, on_disk) = {
+            let output = self.output(id);
+            (output.in_ram, output.on_disk)
+        };
+        if on_disk && !files::has_length(&self.store.disk_path(id), size)? {
+            let store = self.store;
+            let (packed, written) = self.unlocked(|| store.disk.pack(tmp_path))?;
+            if !self.outputs.contains_key(&id) {
+                files::remove(&packed);
+                return Ok(());
+            }
+            self.count_disk_write(written);
+            if let Err(error) = std::fs::rename(&packed, store.disk_path(id)) {
+                files::remove(&packed);
+                return Err(error);
+            }
+            self.set_on_disk(id, Some(written));
+        }
+        if in_ram
+            && self.outputs.get(&id).is_some_and(|output| output.in_ram)
+            && !files::has_length(&self.store.ram_path(id), size)?
+        {
+            std::fs::rename(tmp_path, self.store.ram_path(id))?;
+        }
         Ok(())
     }
 
