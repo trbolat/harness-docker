@@ -52,6 +52,10 @@ impl WorktreeRoots {
         self.slot(id).log.as_deref()
     }
 
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.slots.iter().flatten().map(|slot| slot.path.as_str())
+    }
+
     pub fn set_log(&mut self, id: RootId, log: PathBuf) {
         self.slot_mut(id).log = Some(log);
     }

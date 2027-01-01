@@ -344,3 +344,25 @@ fn a_silent_daemon_times_out_and_a_closed_one_is_lost() {
     let failure = conn.ask(request).unwrap_err();
     assert!(matches!(failure, CallError::Lost(_)), "{failure:?}");
 }
+
+#[test]
+fn the_watcher_forgets_a_restored_worktree_without_a_hello() {
+    let scratch = Scratch::new();
+    let root = scratch.path("worktree");
+    std::fs::create_dir(&root).unwrap();
+    let first = Daemon::start(&scratch, &[("flush-on-shutdown", "true")]);
+    let session = connect_from(&scratch, &root);
+    put(&session, 1, b"abcd");
+    close(&session);
+    first.shutdown();
+
+    let daemon = Daemon::start(&scratch, &[("watch-worktrees", "5ms")]);
+    assert_eq!(daemon.counter("disk_entries"), 1, "{}", daemon.log());
+    std::fs::remove_dir(&root).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while daemon.counter("hint_dropped") != 1 || daemon.counter("disk_entries") != 0 {
+        assert!(Instant::now() < deadline, "the restored worktree was not forgotten: {}", daemon.log());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    daemon.shutdown();
+}

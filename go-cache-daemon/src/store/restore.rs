@@ -12,6 +12,13 @@ impl Store {
     pub fn resume_disk_cleanup(&self) {
         self.lock().resume_disk_cleanup();
     }
+
+    /// The worktree roots the store knows, which after a restart are the ones
+    /// the logs named.
+    pub fn worktree_roots(&self) -> Vec<String> {
+        let locked = self.lock();
+        locked.roots.paths().map(str::to_owned).collect()
+    }
 }
 
 impl Locked<'_> {

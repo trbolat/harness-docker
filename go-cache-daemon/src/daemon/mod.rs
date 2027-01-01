@@ -100,6 +100,7 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     // Opened only once the socket is ours: its disk tier rebuild and the
     // directories it creates belong to the one serving daemon.
     let store = Store::open(config.store, run_started).map_err(|e| format!("open the store: {e}"))?;
+    let restored_roots: HashMap<String, i64> = store.worktree_roots().into_iter().map(|root| (root, 0)).collect();
     let stale = StaleRuns::discover(&ram_dir, run_started).map_err(|e| format!("stale RAM directories: {e}"))?;
     let (stop, stopped) = mpsc::channel();
     let (trim_requests, asked_trims) = trimming::channel();
@@ -112,7 +113,7 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
         inject_delay: config.inject_delay,
         flags: config.flags,
         stop: stop.clone(),
-        sessions: Mutex::default(),
+        sessions: Mutex::new(Sessions { roots: restored_roots, ..Sessions::default() }),
         session_ended: Condvar::new(),
         trim_requests,
     });
