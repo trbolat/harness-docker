@@ -1,5 +1,6 @@
 mod support;
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::thread;
@@ -694,4 +695,25 @@ fn a_put_replaces_a_short_disk_body() {
     let repaired = put(&store, &lease, "x", &content);
 
     assert_eq!(std::fs::read_to_string(repaired).unwrap(), content);
+}
+
+#[test]
+fn a_failed_promotion_answers_the_whole_disk_path() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, DEFAULTS);
+    let content = body("x", 60);
+    put_released(&store, "x", &content);
+    store.flush();
+    let tmp = store.ram_tmp_dir();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let lease = store.new_lease("/w");
+
+    let hit = store.get(&lease, action("x"));
+
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let hit = hit.expect("get").expect("hit");
+    assert!(Path::new(&hit.path).starts_with(scratch.0.join("disk")), "{}", hit.path);
+    assert_eq!(std::fs::read_to_string(&hit.path).unwrap(), content);
+    store.release(&lease);
+    assert_eq!(get(&store, "x"), Some(content), "the failed promotion detached the disk entry");
 }
