@@ -292,13 +292,11 @@ fn a_missing_flag_exits_two_and_names_it() {
     }
 }
 
-#[test]
-fn a_wrong_command_line_is_refused_with_its_exit_code() {
-    let scratch = Scratch::new();
+fn refused_daemon_command_lines(scratch: &Scratch) -> Vec<(i32, Vec<String>)> {
     let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
-    let full = command_line("daemon", &daemon_flags(&scratch));
+    let full = command_line("daemon", &daemon_flags(scratch));
     let with = |extra: &str| full.iter().cloned().chain(words(extra)).collect::<Vec<_>>();
-    for (exit, args) in [
+    [
         (1, with("--ram-max=0")),
         (1, with("--ram-hard-max=100MB")),
         (1, with("--watch-worktrees=0s")),
@@ -311,14 +309,56 @@ fn a_wrong_command_line_is_refused_with_its_exit_code() {
         (1, with("--idle-shrink=none")),
         (1, with("--stats-interval=0s")),
         (1, with("--flush-on-shutdown false")),
+    ]
+    .into()
+}
+
+#[test]
+fn a_wrong_command_line_is_refused_with_its_exit_code() {
+    let scratch = Scratch::new();
+    let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    let cases = refused_daemon_command_lines(&scratch).into_iter().chain([
         (2, words("stats")),
         (1, words("purge")),
         (1, words("client --socket s --fallback-dir f --log-dir l --rpc-timeout -1s")),
-    ] {
+    ]);
+    for (exit, args) in cases {
         let (code, out) = exit_and_stderr(BINARY, &args);
 
         assert_eq!(code, exit, "{args:?}: {out}");
     }
+}
+
+#[test]
+fn supervise_check_refuses_what_the_daemon_refuses() {
+    let scratch = Scratch::new();
+    for (exit, daemon_args) in refused_daemon_command_lines(&scratch) {
+        let check_args: Vec<String> = ["supervise".to_owned(), "--check".to_owned()]
+            .into_iter()
+            .chain(daemon_args.iter().skip(1).cloned())
+            .collect();
+
+        let daemon_result = exit_and_stderr(BINARY, &daemon_args);
+        let check_result = exit_and_stderr(BINARY, &check_args);
+
+        assert_eq!(check_result, daemon_result, "{daemon_args:?}");
+        assert_eq!(check_result.0, exit, "{daemon_args:?}: {}", check_result.1);
+    }
+
+    let fresh = Scratch::new();
+    let daemon_args = command_line("daemon", &daemon_flags(&fresh));
+    let check_args: Vec<String> =
+        ["supervise".to_owned(), "--check".to_owned()].into_iter().chain(daemon_args.into_iter().skip(1)).collect();
+    let (code, out) = exit_and_stderr(BINARY, &check_args);
+    assert_eq!((code, out.as_str()), (0, ""));
+    assert!(!Path::new(&fresh.socket()).exists());
+    assert!(!fresh.0.join("log").exists());
+
+    let (code, out) = exit_and_stderr(BINARY, &["supervise".to_owned(), "--check".to_owned()]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("--socket is required"), "{out}");
+    let (code, _) = exit_and_stderr(BINARY, &["supervise".to_owned()]);
+    assert_eq!(code, 2);
 }
 
 fn fallback_events(scratch: &Scratch) -> Vec<go_cache_daemon::json::Value> {

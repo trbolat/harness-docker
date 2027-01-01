@@ -399,8 +399,11 @@ before.
 
 When the daemon dies, the client answers a miss and writes to the fallback
 directory on `/tmp`, so builds continue, uncached for that `go` command instead
-of failing. The supervisor restarts the daemon and logs the exit and restart
-in the events log.
+of failing. The supervisor restarts the daemon after every exit, including
+`go-cache-daemon shutdown`, and logs the exit and restart in the events log.
+The pause before a restart starts at 1 s and doubles up to 60 s while the
+daemon keeps exiting within a minute; it resets after a run of a minute. The
+supervisor exits 0 once the daemon is gone after SIGTERM or SIGINT.
 
 `go tool` and `go run` run without `GOCACHEPROG`: a `go` symlink in
 `/usr/local/lib/harness-docker/guard-bin` dispatches them through the same

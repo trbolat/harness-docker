@@ -2,8 +2,10 @@
 
 #![allow(dead_code)]
 
+use std::io;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -74,6 +76,48 @@ pub fn command_line(subcommand: &str, flags: &[(&str, String)]) -> Vec<String> {
         .collect()
 }
 
+/// The daemon flags with `changed` applied; a changed name not in daemon_flags
+/// is added, which is how the hidden test-only flags get in.
+pub fn daemon_flags_with(scratch: &Scratch, changed: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
+    let mut flags = daemon_flags(scratch);
+    for &(name, value) in changed {
+        match flags.iter_mut().find(|(known, _)| *known == name) {
+            Some(flag) => flag.1 = value.to_owned(),
+            None => flags.push((name, value.to_owned())),
+        }
+    }
+    flags
+}
+
+fn control_at(socket: &str, subcommand: &str) -> Output {
+    Command::new(BINARY).args([subcommand, "--socket", socket]).output().unwrap()
+}
+
+fn wait_until_answering(socket: &str, child: &mut Child, log: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !control_at(socket, "stats").status.success() {
+        let exited = child.try_wait().unwrap();
+        let output = std::fs::read_to_string(log).unwrap_or_default();
+        assert!(exited.is_none() && Instant::now() < deadline, "daemon not answering: {output}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub const SIGINT: i32 = 2;
+pub const SIGKILL: i32 = 9;
+pub const SIGTERM: i32 = 15;
+
+unsafe extern "C" {
+    fn kill(pid: i32, signum: i32) -> i32;
+}
+
+pub fn send_signal(pid: i64, signum: i32) -> io::Result<()> {
+    if unsafe { kill(pid as i32, signum) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 pub struct Daemon {
     socket: String,
     child: Child,
@@ -84,31 +128,20 @@ impl Daemon {
     /// Returns once the daemon answers. `changed` replaces flags of
     /// daemon_flags and may add hidden ones.
     pub fn start(scratch: &Scratch, changed: &[(&'static str, &str)]) -> Daemon {
-        let mut flags = daemon_flags(scratch);
-        for &(name, value) in changed {
-            match flags.iter_mut().find(|(known, _)| *known == name) {
-                Some(flag) => flag.1 = value.to_owned(),
-                None => flags.push((name, value.to_owned())),
-            }
-        }
+        let flags = daemon_flags_with(scratch, changed);
         let log = scratch.path("daemon.log");
-        let child = Command::new(BINARY)
+        let mut child = Command::new(BINARY)
             .args(command_line("daemon", &flags))
             .stderr(Stdio::from(std::fs::File::create(&log).unwrap()))
             .spawn()
             .unwrap();
-        let mut daemon = Daemon { socket: scratch.socket(), child, log };
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !daemon.control("stats").status.success() {
-            let exited = daemon.child.try_wait().unwrap();
-            assert!(exited.is_none() && Instant::now() < deadline, "daemon not answering: {}", daemon.log());
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        daemon
+        let socket = scratch.socket();
+        wait_until_answering(&socket, &mut child, &log);
+        Daemon { socket, child, log }
     }
 
     fn control(&self, subcommand: &str) -> std::process::Output {
-        Command::new(BINARY).args([subcommand, "--socket", &self.socket]).output().unwrap()
+        control_at(&self.socket, subcommand)
     }
 
     pub fn stats(&self) -> go_cache_daemon::json::Value {
@@ -148,6 +181,77 @@ impl Drop for Daemon {
         if matches!(self.child.try_wait(), Ok(None)) {
             let _ = self.child.kill();
             let _ = self.child.wait();
+        }
+    }
+}
+
+pub struct Supervisor {
+    socket: String,
+    child: Option<Child>,
+    log: String,
+}
+
+impl Supervisor {
+    /// Returns once its daemon answers. `changed` replaces flags of
+    /// daemon_flags and may add hidden ones.
+    pub fn start(scratch: &Scratch, changed: &[(&'static str, &str)]) -> Supervisor {
+        Supervisor::start_at(scratch, Path::new(BINARY), changed)
+    }
+
+    /// Like `start`, from another path to the same binary, for a test that
+    /// removes the executable the supervisor respawns.
+    pub fn start_at(scratch: &Scratch, binary: &Path, changed: &[(&'static str, &str)]) -> Supervisor {
+        let flags = daemon_flags_with(scratch, changed);
+        let log = scratch.path("supervisor.log");
+        let socket = scratch.socket();
+        let mut child = Command::new(binary)
+            .args(command_line("supervise", &flags))
+            .stderr(Stdio::from(std::fs::File::create(&log).unwrap()))
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        wait_until_answering(&socket, &mut child, &log);
+        Supervisor { socket, child: Some(child), log }
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.as_ref().unwrap().id()
+    }
+
+    pub fn log(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    pub fn control(&self, subcommand: &str) -> Output {
+        control_at(&self.socket, subcommand)
+    }
+
+    pub fn wait_for_daemon(&self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !self.control("stats").status.success() {
+            assert!(Instant::now() < deadline, "daemon not answering: {}", self.log());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub fn send_signal(&self, signum: i32) {
+        send_signal(i64::from(self.pid()), signum).unwrap();
+    }
+
+    pub fn signal_group(&self, signum: i32) {
+        send_signal(-i64::from(self.pid()), signum).unwrap();
+    }
+
+    pub fn wait(mut self) -> ExitStatus {
+        self.child.take().unwrap().wait().unwrap()
+    }
+}
+
+impl Drop for Supervisor {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = send_signal(-i64::from(child.id()), SIGKILL);
+            let _ = child.wait();
         }
     }
 }

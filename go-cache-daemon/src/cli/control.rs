@@ -42,7 +42,8 @@ pub(super) fn hint(args: &[String]) -> Result<(), Failure> {
     }
 }
 
-/// Returns once the daemon is gone, so its directories can be removed.
+/// Returns once that daemon is gone, so its directories can be removed; under
+/// `supervise` a new daemon starts after the pause.
 pub(super) fn shutdown(args: &[String]) -> Result<(), Failure> {
     let (conn, _) = dial("shutdown", args)?;
     conn.ask(Request { op: Op::Shutdown, ..Default::default() })?;

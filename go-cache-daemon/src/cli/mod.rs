@@ -4,13 +4,14 @@ mod client;
 mod control;
 mod daemon;
 mod flags;
+mod supervise;
 
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 
 use flags::{FlagSet, Kind};
 
-const USAGE: &str = "usage: go-cache-daemon daemon|client|stats|hint|shutdown [flags]";
+const USAGE: &str = "usage: go-cache-daemon daemon|client|supervise|stats|hint|shutdown [flags]";
 
 enum Failure {
     /// Help was asked for and has been printed.
@@ -34,9 +35,7 @@ impl From<crate::wire::CallError> for Failure {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
-    let outcome = crate::os::catch_termination()
-        .map_err(|e| Failure::Failed(format!("catch signals: {e}")))
-        .and_then(|signalled| dispatch(args, signalled));
+    let outcome = dispatch(args);
     match outcome {
         Ok(()) | Err(Failure::Help) => ExitCode::SUCCESS,
         Err(Failure::Refused(message)) => {
@@ -50,14 +49,22 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn dispatch(args: &[String], signalled: UnixStream) -> Result<(), Failure> {
+fn dispatch(args: &[String]) -> Result<(), Failure> {
     let Some((name, args)) = args.split_first() else { return Err(Failure::Failed(USAGE.into())) };
     match name.as_str() {
-        "daemon" => daemon::run(args, signalled),
-        "client" => client::run(args),
+        "daemon" => daemon::run(args, caught(crate::os::catch_termination())?),
+        "supervise" => supervise::run(args, caught(crate::os::catch_termination_and_child_exit())?),
+        "client" => {
+            let _signals = caught(crate::os::catch_termination())?;
+            client::run(args)
+        }
         "stats" => control::stats(args),
         "hint" => control::hint(args),
         "shutdown" => control::shutdown(args),
         _ => Err(Failure::Failed(format!("unknown subcommand {name:?}; {USAGE}"))),
     }
+}
+
+fn caught(signals: std::io::Result<UnixStream>) -> Result<UnixStream, Failure> {
+    signals.map_err(|e| Failure::Failed(format!("catch signals: {e}")))
 }

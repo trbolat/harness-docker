@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 const SIGINT: c_int = 2;
 const SIGTERM: c_int = 15;
+const SIGCHLD: c_int = 17;
 const SIG_ERR: usize = usize::MAX;
 const RUSAGE_SELF: c_int = 0;
 
@@ -31,29 +32,51 @@ struct Rusage {
 unsafe extern "C" {
     fn signal(signum: c_int, handler: usize) -> usize;
     fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
+    fn kill(pid: c_int, signum: c_int) -> c_int;
     fn getrusage(who: c_int, usage: *mut Rusage) -> c_int;
 }
 
 static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
 
-extern "C" fn on_termination(_: c_int) {
-    // write is async-signal-safe; a full pipe already says what this byte would.
-    unsafe { write(SIGNAL_PIPE.load(Ordering::Relaxed), b"s".as_ptr().cast(), 1) };
+extern "C" fn on_signal(signum: c_int) {
+    // write is async-signal-safe; signal numbers fit in a byte.
+    let byte = signum as u8;
+    unsafe { write(SIGNAL_PIPE.load(Ordering::Relaxed), (&raw const byte).cast(), 1) };
 }
 
 /// Returns a stream that becomes readable on SIGTERM or SIGINT. From now on
 /// neither ends the process by itself.
 pub fn catch_termination() -> io::Result<UnixStream> {
+    catch_signals(&[SIGINT, SIGTERM])
+}
+
+/// Like `catch_termination`, and also reports a child that ended or stopped.
+pub fn catch_termination_and_child_exit() -> io::Result<UnixStream> {
+    catch_signals(&[SIGINT, SIGTERM, SIGCHLD])
+}
+
+fn catch_signals(signals: &[c_int]) -> io::Result<UnixStream> {
     let (received, sent) = UnixStream::pair()?;
     sent.set_nonblocking(true)?;
     SIGNAL_PIPE.store(sent.into_raw_fd(), Ordering::Relaxed);
-    for signum in [SIGINT, SIGTERM] {
-        let handler = on_termination as extern "C" fn(c_int) as usize;
+    for &signum in signals {
+        let handler = on_signal as extern "C" fn(c_int) as usize;
         if unsafe { signal(signum, handler) } == SIG_ERR {
             return Err(io::Error::last_os_error());
         }
     }
     Ok(received)
+}
+
+pub fn is_termination(signum: u8) -> bool {
+    [SIGINT, SIGTERM].contains(&c_int::from(signum))
+}
+
+pub fn send_signal(pid: u32, signum: u8) -> io::Result<()> {
+    if unsafe { kill(pid as c_int, c_int::from(signum)) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// The user and system time of this process.

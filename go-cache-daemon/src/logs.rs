@@ -14,6 +14,7 @@ pub struct LogDir(PathBuf);
 pub enum Source {
     Daemon,
     Client,
+    Supervisor,
 }
 
 impl Source {
@@ -21,6 +22,7 @@ impl Source {
         match self {
             Source::Daemon => "daemon",
             Source::Client => "client",
+            Source::Supervisor => "supervisor",
         }
     }
 }

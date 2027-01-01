@@ -58,6 +58,18 @@ lives on `/tmp` (tmpfs) and the disk tier under `$HOST_HOME/.cache`. A single
 tier shared across containers was not built; the measured design is one daemon
 per container. The controller mounts and shares no cache directory for it.
 
+### Supervisor
+
+`supervise` runs `daemon` with the same flags as its child and restarts it
+after every exit it did not ask for, a clean `go-cache-daemon shutdown` and a
+crash alike. After a run shorter than a minute the pause after an exit starts
+at 1 s and doubles per attempt up to 60 s; a run of a minute resets it. The
+supervisor forwards SIGTERM or SIGINT to the daemon, waits for it without a
+limit so the shutdown flush can finish, and exits 0 once it is gone. A
+termination signal during the pause ends it at once without starting a daemon.
+The supervisor opens the log directory before its first spawn, so an unusable
+log directory stops it before any daemon starts.
+
 ### Settings and fixed paths
 
 Every daemon setting is explicit; none is defaulted inside the binary. The
@@ -173,6 +185,11 @@ Unix nanoseconds times:
 | --- | --- | --- |
 | `start` | daemon | `settings`: the string value of every daemon flag |
 | `exit` | daemon | `flushed_entries`, `flushed_bytes`: what the shutdown flush wrote |
+| `start` | supervisor | none |
+| `daemon_exit` | supervisor | `daemon_pid`, then `code` or `signal` (only one, a number), `uptime_seconds` |
+| `daemon_start_failed` | supervisor | `error`: why the spawn failed |
+| `daemon_restart` | supervisor | `daemon_pid`, `attempt`, `delay_seconds`; after a pause and a successful spawn |
+| `exit` | supervisor | `signal`: the number received |
 | `hard_cap_reached` | daemon | `bytes`, `ram_bytes`, `pinned_bytes`; once per episode |
 | `spill_start` | daemon | `bytes` of the first spill of an episode |
 | `spill_end` | daemon | `count`, `bytes`; when a trim returns the tier under the soft cap |
