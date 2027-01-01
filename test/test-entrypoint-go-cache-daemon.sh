@@ -139,7 +139,7 @@ for value in '' no; do
   fi
 done
 
-expected_flags="--socket $TMP_ROOT/daemon.sock --ram-dir $TMP_ROOT/ram --ram-max 4GB --ram-hard-max 6GB --disk-dir $TMP_ROOT/disk --disk-max 20GB --admit size_lt:1MB --promote-on-disk-hit=true --watch-worktrees 10s --idle-shrink 30m --stats-interval 60s --flush-on-shutdown=true --log-dir $TMP_ROOT/log"
+expected_flags="--socket $TMP_ROOT/daemon.sock --ram-dir $TMP_ROOT/ram --ram-max 4GB --ram-hard-max 6GB --disk-dir $TMP_ROOT/disk --disk-max 20GB --admit size_lt:1MB --promote-on-disk-hit=true --watch-worktrees 10s --idle-shrink 30m --stats-interval 60s --flush-on-shutdown=true --fallback-dir $TMP_ROOT/fallback --log-dir $TMP_ROOT/log"
 
 # With the daemon on: directories are created for the host user, the settings
 # are checked in the foreground and the supervisor starts in the background,

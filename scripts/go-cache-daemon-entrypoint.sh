@@ -7,6 +7,7 @@
 # supervisor in the background cannot do. See docs/setup.md and
 # docs/go-cache-daemon-spec.md.
 if [[ "${GO_CACHE_DAEMON:-}" == yes ]]; then
+  go_cache_daemon_fallback_dir="${GO_CACHE_DAEMON_FALLBACK_DIR:?GO_CACHE_DAEMON_FALLBACK_DIR must be set when GO_CACHE_DAEMON=yes}"
   go_cache_daemon_flags=(
     --socket "${GO_CACHE_DAEMON_SOCKET:?GO_CACHE_DAEMON_SOCKET must be set when GO_CACHE_DAEMON=yes}"
     --ram-dir "${GO_CACHE_DAEMON_RAM_DIR:?GO_CACHE_DAEMON_RAM_DIR must be set when GO_CACHE_DAEMON=yes}"
@@ -20,9 +21,9 @@ if [[ "${GO_CACHE_DAEMON:-}" == yes ]]; then
     --idle-shrink "${GO_CACHE_DAEMON_IDLE_SHRINK:?GO_CACHE_DAEMON_IDLE_SHRINK must be set when GO_CACHE_DAEMON=yes}"
     --stats-interval "${GO_CACHE_DAEMON_STATS_INTERVAL:?GO_CACHE_DAEMON_STATS_INTERVAL must be set when GO_CACHE_DAEMON=yes}"
     "--flush-on-shutdown=${GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN:?GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN must be set when GO_CACHE_DAEMON=yes}"
+    --fallback-dir "$go_cache_daemon_fallback_dir"
     --log-dir "${GO_CACHE_DAEMON_LOG_DIR:?GO_CACHE_DAEMON_LOG_DIR must be set when GO_CACHE_DAEMON=yes}"
   )
-  go_cache_daemon_fallback_dir="${GO_CACHE_DAEMON_FALLBACK_DIR:?GO_CACHE_DAEMON_FALLBACK_DIR must be set when GO_CACHE_DAEMON=yes}"
   install -d -o "$HOST_USER" -g "$HOST_USER" /tmp/go-cache-daemon \
     "$GO_CACHE_DAEMON_RAM_DIR" "$go_cache_daemon_fallback_dir" \
     "$GO_CACHE_DAEMON_DISK_DIR" "$GO_CACHE_DAEMON_LOG_DIR"
