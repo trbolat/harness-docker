@@ -964,10 +964,12 @@ RUN chmod +x /usr/bin/git /usr/bin/docker /usr/local/bin/entrypoint.sh /usr/loca
     && ln -sf /usr/local/bin/harness-notifier /usr/local/bin/opencode-notifier \
     && ln -sf /usr/local/bin/harness-notifier /usr/local/bin/agy-notifier
 # With GO_CACHE_DAEMON on, the daemon binary is also linked as the guarded `go`.
-# Run under that name it passes through to the real go, and drops GOCACHEPROG
-# for `go tool`, `go run` and `go generate` so they keep Go's own executable
-# cache. guard-bin is ahead of the mise shims and /usr/local/go/bin on PATH, and
-# scripts/profile-path.sh puts it back in login shells. `supervise --check` with
+# Run under that name it passes through to the real go and drops GOCACHEPROG
+# for `go tool`, `go run` and `go generate` so their own builds keep Go's own
+# executable cache; the `go tool` executable and the `go run` program get the
+# cache program back. guard-bin is ahead of the mise shims and
+# /usr/local/go/bin on PATH, and scripts/profile-path.sh puts it back in login
+# shells. `supervise --check` with
 # no flags must exit 2, which proves the binary executes in this image; any
 # other status, including a binary that cannot run, fails the build.
 ARG GO_CACHE_DAEMON=""

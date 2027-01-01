@@ -238,15 +238,38 @@ The image therefore links the binary as `go` into
 `/usr/local/lib/harness-docker/guard-bin/go`, which is ahead of the mise shims
 and `/usr/local/go/bin` on `PATH` and is re-added by login shells. A `go`
 symlink runs `go-cache-daemon` with `argv[0]` `go`, which the binary handles as
-a pass-through: it runs `go tool`, `go run` and `go generate` without
-`GOCACHEPROG` (removing it from the child's environment, set or not), so Go's
-own executable cache on disk keeps tool binaries cached, while all other `go`
-commands keep the cache program. The next `go` is searched on `PATH` after this
-binary's own entry, skipping directories that also stood before it, because a
-mise shim without the tool would run this binary again and loop; with no own
-entry on `PATH` (called by its full path) the whole `PATH` is searched. Empty
-and relative entries are skipped. With no other `go` it exits 127, naming the
-path it searched after; a child that cannot be executed exits 126.
+a pass-through: the real `go` runs without `GOCACHEPROG` for `go tool`,
+`go run` and `go generate`, so Go's own executable cache on disk keeps tool
+binaries cached, while all other `go` commands keep the cache program. The next
+`go` is searched on `PATH` after this binary's own entry, skipping directories
+that also stood before it, because a mise shim without the tool would run this
+binary again and loop; with no own entry on `PATH` (called by its full path)
+the whole `PATH` is searched. Empty and relative entries are skipped. With no
+other `go` it exits 127, naming the path it searched after; a child that cannot
+be executed exits 126.
+
+`go tool <name>` first builds the tool without `GOCACHEPROG`: `go tool -n
+<name>` prints the executable's path. The pass-through then execs that
+executable with the arguments, the session's environment and `GOCACHEPROG`
+unchanged, plus `GOROOT` of the toolchain that built it and `GOROOT/bin` first
+on `PATH`, in the directory `go tool` would run it in; its exit status and
+signals are its own. A failing build reports Go's own message and status, with
+no fallback to another way of running the tool. `go tool` with no name and
+`go tool -n` stay as before. The tool's own build therefore still writes Go's
+disk cache, while the tool and any `go` command it starts keep the cache
+program.
+
+`go run` also builds without `GOCACHEPROG`, so its executable cache stays on
+disk. When `GOCACHEPROG` is set and neither `GOOS` nor `GOARCH` is set in the
+environment, the pass-through inserts `-exec <pass-through binary>` directly
+after `run` and carries the original `GOCACHEPROG` value in an environment
+variable of its own; the exec step restores `GOCACHEPROG` and removes the
+carrier before it execs the built program. A `-exec` given later on the command
+line wins, as Go takes the last one. The program runs without the cache program
+in two cases: when `GOOS` or `GOARCH` is set, because a cross-compiled run
+needs Go's own `go_<os>_<arch>_exec`, and when a later `-exec` wins. `go
+generate` still runs without `GOCACHEPROG`, and its builds, like the tool's own
+build, still write Go's disk cache.
 
 Commands Go runs with `GOROOT/bin` first on `PATH` do not reach the
 pass-through: a `go tool` directive inside `go generate` or `go test` bypasses
@@ -377,5 +400,6 @@ The first version keeps the smallest design that the measurements support:
 - One tier shared across containers was not built; each container pays its own
   RAM cost, up to the hard cap (6 GB by default).
 - Pass-through covers `go tool`, `go run` and `go generate` only. Other `go`
-  commands are not unwrapped and keep going through the cache program, and a
-  `go tool` directive inside `go generate` or `go test` never reaches it.
+  commands are not unwrapped and keep going through the cache program, a
+  `go tool` directive inside `go generate` or `go test` never reaches it, and
+  the tool's own build and `go generate` still write Go's disk cache.

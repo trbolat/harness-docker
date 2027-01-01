@@ -428,14 +428,21 @@ counts these in its `stale RAM removed` row. The worktree watcher also watches
 the worktrees restored from the membership logs after a restart, so entries of
 a removed worktree leave even when no build runs in it again.
 
-`go tool`, `go run` and `go generate` run without `GOCACHEPROG`: a `go` symlink in
-`/usr/local/lib/harness-docker/guard-bin` dispatches them through the same
-binary's pass-through mode, because Go caches `go tool` and `go run`
-executables only in its own disk cache and `go generate` puts `GOROOT/bin`
-first on `PATH`. `go tool` directives inside `go generate` or `go test` never
-reach the pass-through. `go-cache-trim` is unchanged and keeps capping `GOCACHE`
-with `GO_CACHE_CAP_GB` in both states; with the daemon on, `GOCACHE` holds only
-those pass-through entries.
+`go tool`, `go run` and `go generate` keep `GOCACHEPROG` out of the `go`
+command itself: a `go` symlink in `/usr/local/lib/harness-docker/guard-bin`
+dispatches them through the same binary's pass-through mode, because Go caches
+`go tool` and `go run` executables only in its own disk cache and `go generate`
+puts `GOROOT/bin` first on `PATH`. `go tool <name>` then execs the built tool
+directly with `GOCACHEPROG` restored and the toolchain's `GOROOT` and
+`GOROOT/bin` first on `PATH`; `go run` wraps the built program through the same
+binary's exec step so it starts with `GOCACHEPROG` too. The tool's own build,
+`go run`'s build and `go generate` still write Go's disk cache. The `go run`
+program runs without the cache program when `GOOS` or `GOARCH` is set
+(cross-compilation needs `go_<os>_<arch>_exec`) or when a later `-exec`
+overrides the pass-through's. `go tool` directives inside `go generate` or
+`go test` never reach the pass-through. `go-cache-trim` is unchanged and keeps
+capping `GOCACHE` with `GO_CACHE_CAP_GB` in both states; with the daemon on,
+`GOCACHE` holds only what those pass-through builds write.
 
 Logs are written per container under
 `<log dir>/<container hostname>/` as `stats.jsonl` and `events*.jsonl` (in the
@@ -810,9 +817,9 @@ Go's build cache lives at `GOCACHE` (`~/.cache/go-build`) in the container's
 writable layer, where Go alone only drops entries unused for five days; build
 cache keys include the worktree path, so many worktrees each produce their own
 entries. With the [Go build cache daemon](#go-build-cache-daemon) on, `GOCACHE`
-holds only the `go tool`, `go run` and `go generate` pass-through entries and
-the daemon keeps
-the build cache in RAM; the cap and trim loop below run in both states. The
+holds only what the `go tool`, `go run` and `go generate` pass-through builds
+write and the daemon keeps the rest of the build cache in RAM; the cap and trim
+loop below run in both states. The
 entrypoint validates `GO_CACHE_CAP_GB` (default 40) at start-up and
 refuses to start with an invalid value, then runs `go-cache-trim` in the
 background as the host user. The trim runs only when `GOCACHE` is set, which

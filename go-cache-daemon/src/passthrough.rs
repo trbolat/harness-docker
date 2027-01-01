@@ -1,11 +1,16 @@
 //! What the guarded `go` symlink does: run the real `go`, without the cache
-//! program for the commands Go caches only in its own disk cache.
+//! program for the commands Go caches only in its own disk cache, and give the
+//! `go tool` executable and `go run` program back the cache program while
+//! `go generate` and the tool's own build still write Go's disk cache.
 
 use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
+
+const RUN_GOCACHEPROG: &str = "GO_CACHE_DAEMON_RUN_GOCACHEPROG";
 
 pub fn invoked_as_go() -> bool {
     std::env::args_os().next().is_some_and(|program| Path::new(&program).file_name() == Some(OsStr::new("go")))
@@ -27,16 +32,341 @@ pub fn exec_next_go() -> ExitCode {
         eprintln!("go: no go command on PATH after {}", own.display());
         return ExitCode::from(127);
     };
-    let mut command = Command::new(&next);
-    command.arg0(program).args(&args);
-    if keeps_its_executable_in_gocache(&args) {
-        command.env_remove("GOCACHEPROG");
+    let subcommand = subcommand_position(&args);
+    match subcommand.and_then(|index| args[index].to_str().map(|name| (index, name))) {
+        Some((index, "tool")) => exec_tool(&next, &program, &args, index, global_chdir(&args[..index])),
+        Some((index, "run")) => exec_run(&next, &program, &args, index, &own),
+        Some((_, "generate")) => exec_go(&next, &program, &args, true),
+        _ => exec_go(&next, &program, &args, false),
     }
+}
+
+pub fn exec_wrapped_program() -> Option<ExitCode> {
+    let gocacheprog = std::env::var_os(RUN_GOCACHEPROG)?;
+    let mut args = std::env::args_os();
+    args.next()?;
+    let program = args.next()?;
+    if !Path::new(&program).is_absolute() {
+        return None;
+    }
+    let args: Vec<OsString> = args.collect();
+    let mut command = Command::new(&program);
+    command.arg0(&program).args(&args);
+    command.env_remove(RUN_GOCACHEPROG);
+    command.env("GOCACHEPROG", gocacheprog);
+    Some(replace_process(command, Path::new(&program)))
+}
+
+fn replace_process(mut command: Command, program: &Path) -> ExitCode {
     // `Command::exec`, not a raw `execv`: it puts SIGPIPE back to its default,
     // which Rust's startup set to ignored.
     let error = command.exec();
-    eprintln!("go: run {}: {error}", next.display());
+    eprintln!("go: run {}: {error}", program.display());
     ExitCode::from(126)
+}
+
+fn exec_go(next: &Path, program: &OsStr, args: &[OsString], remove_gocacheprog: bool) -> ExitCode {
+    let mut command = Command::new(next);
+    command.arg0(program).args(args);
+    if remove_gocacheprog {
+        command.env_remove("GOCACHEPROG");
+    }
+    replace_process(command, next)
+}
+
+fn exec_run(next: &Path, program: &OsStr, args: &[OsString], run_index: usize, own: &Path) -> ExitCode {
+    let gocacheprog = std::env::var_os("GOCACHEPROG");
+    let wraps_program =
+        gocacheprog.is_some() && std::env::var_os("GOOS").is_none() && std::env::var_os("GOARCH").is_none();
+    let mut command = Command::new(next);
+    command.arg0(program);
+    command.env_remove("GOCACHEPROG");
+    if wraps_program {
+        command.args(&args[..=run_index]);
+        command.arg("-exec");
+        command.arg(quoted_exec_word(own.as_os_str()));
+        command.args(&args[run_index + 1..]);
+        command.env(RUN_GOCACHEPROG, gocacheprog.unwrap_or_default());
+    } else {
+        command.args(args);
+    }
+    replace_process(command, next)
+}
+
+fn quoted_exec_word(program: &OsStr) -> OsString {
+    let bytes = program.as_encoded_bytes();
+    let has_space = bytes.iter().any(|&byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'));
+    let has_single = bytes.contains(&b'\'');
+    let has_double = bytes.contains(&b'"');
+    if !has_space && !has_single && !has_double {
+        return program.to_os_string();
+    }
+    let quote = if !has_single {
+        b'\''
+    } else if !has_double {
+        b'"'
+    } else {
+        return program.to_os_string();
+    };
+    let mut quoted = Vec::with_capacity(bytes.len() + 2);
+    quoted.push(quote);
+    quoted.extend_from_slice(bytes);
+    quoted.push(quote);
+    OsString::from_vec(quoted)
+}
+
+fn subcommand_position(args: &[OsString]) -> Option<usize> {
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].to_str() {
+            Some("-C" | "--C") => index += 2,
+            Some(flag) if flag.starts_with("-C=") || flag.starts_with("--C=") => index += 1,
+            _ => return Some(index),
+        }
+    }
+    None
+}
+
+fn global_chdir(leading: &[OsString]) -> Option<OsString> {
+    let mut index = 0;
+    let mut chdir = None;
+    while index < leading.len() {
+        match leading[index].to_str() {
+            Some("-C" | "--C") => {
+                chdir = leading.get(index + 1).cloned();
+                index += 2;
+            }
+            Some(flag) if flag.starts_with("-C=") || flag.starts_with("--C=") => {
+                chdir = flag.split_once('=').map(|(_, dir)| OsString::from(dir));
+                index += 1;
+            }
+            _ => break,
+        }
+    }
+    chdir
+}
+
+struct ToolInvocation<'a> {
+    name: &'a OsStr,
+    flags: &'a [OsString],
+    terminator: bool,
+    args: &'a [OsString],
+    print_only: bool,
+    chdir: Option<OsString>,
+}
+
+fn parse_tool<'a>(rest: &'a [OsString], global_chdir: Option<OsString>) -> Option<ToolInvocation<'a>> {
+    let mut index = 0;
+    let mut print_only = false;
+    let mut tool_chdir = None;
+    while index < rest.len() {
+        let arg = &rest[index];
+        if arg == "--" {
+            return Some(tool_invocation(
+                &rest[..index],
+                true,
+                rest.get(index + 1)?,
+                &rest[index + 2..],
+                print_only,
+                tool_chdir.or(global_chdir),
+            ));
+        }
+        let Some(text) = arg.to_str() else {
+            return Some(tool_invocation(
+                &rest[..index],
+                false,
+                arg,
+                &rest[index + 1..],
+                print_only,
+                tool_chdir.or(global_chdir),
+            ));
+        };
+        match text {
+            "-n" | "--n" => {
+                print_only = true;
+                index += 1;
+            }
+            "-modcacherw" | "--modcacherw" => index += 1,
+            "-modfile" | "--modfile" | "-overlay" | "--overlay" | "-C" | "--C" => {
+                let value = rest.get(index + 1)?;
+                if index == 0 && matches!(text, "-C" | "--C") {
+                    tool_chdir = Some(value.clone());
+                }
+                index += 2;
+            }
+            flag if flag.starts_with('-') && flag != "-" => {
+                if let Some(enabled) = bool_flag_value(flag, "-n", "--n") {
+                    print_only = enabled;
+                    index += 1;
+                } else if bool_flag_value(flag, "-modcacherw", "--modcacherw").is_some()
+                    || string_flag_value(flag, "-modfile", "--modfile").is_some()
+                    || string_flag_value(flag, "-overlay", "--overlay").is_some()
+                {
+                    index += 1;
+                } else {
+                    let chdir = string_flag_value(flag, "-C", "--C")?;
+                    if index == 0 {
+                        tool_chdir = Some(OsString::from(chdir));
+                    }
+                    index += 1;
+                }
+            }
+            _ => {
+                return Some(tool_invocation(
+                    &rest[..index],
+                    false,
+                    arg,
+                    &rest[index + 1..],
+                    print_only,
+                    tool_chdir.or(global_chdir),
+                ));
+            }
+        }
+    }
+    None
+}
+
+fn tool_invocation<'a>(
+    flags: &'a [OsString],
+    terminator: bool,
+    name: &'a OsStr,
+    args: &'a [OsString],
+    print_only: bool,
+    chdir: Option<OsString>,
+) -> ToolInvocation<'a> {
+    ToolInvocation { name, flags, terminator, args, print_only, chdir }
+}
+
+fn bool_flag_value(flag: &str, short: &str, long: &str) -> Option<bool> {
+    let value = flag.strip_prefix(short)?.strip_prefix('=').or_else(|| flag.strip_prefix(long)?.strip_prefix('='))?;
+    match value {
+        "1" | "t" | "T" | "true" | "TRUE" | "True" => Some(true),
+        "0" | "f" | "F" | "false" | "FALSE" | "False" => Some(false),
+        _ => None,
+    }
+}
+
+fn string_flag_value<'a>(flag: &'a str, short: &str, long: &str) -> Option<&'a str> {
+    flag.strip_prefix(short)?.strip_prefix('=').or_else(|| flag.strip_prefix(long)?.strip_prefix('='))
+}
+
+fn exec_tool(
+    next: &Path,
+    program: &OsStr,
+    args: &[OsString],
+    tool_index: usize,
+    global_chdir: Option<OsString>,
+) -> ExitCode {
+    let rest = &args[tool_index + 1..];
+    let Some(invocation) = parse_tool(rest, global_chdir) else {
+        return exec_go(next, program, args, true);
+    };
+    if invocation.print_only {
+        return exec_go(next, program, args, true);
+    }
+    let executable = match build_tool(next, program, args, tool_index, &invocation) {
+        Ok(executable) => executable,
+        Err(code) => return code,
+    };
+    let goroot = match go_root(next, program, invocation.chdir.as_deref()) {
+        Ok(goroot) => goroot,
+        Err(code) => return code,
+    };
+    let mut command = Command::new(&executable);
+    command.args(invocation.args);
+    if let Some(chdir) = invocation.chdir.as_deref() {
+        command.current_dir(chdir);
+    }
+    command.env("GOROOT", &goroot);
+    let path = prepend_goroot_bin(Path::new(&goroot).join("bin"), std::env::var_os("PATH"));
+    command.env("PATH", path);
+    // The tool replaces this process, so its exit status and signals are its own.
+    replace_process(command, Path::new(&executable))
+}
+
+fn build_tool(
+    next: &Path,
+    program: &OsStr,
+    args: &[OsString],
+    tool_index: usize,
+    invocation: &ToolInvocation<'_>,
+) -> Result<OsString, ExitCode> {
+    let mut command = Command::new(next);
+    command.arg0(program);
+    command.args(&args[..=tool_index]);
+    command.args(invocation.flags);
+    command.arg("-n");
+    if invocation.terminator {
+        command.arg("--");
+    }
+    command.arg(invocation.name);
+    command.env_remove("GOCACHEPROG");
+    command.stdin(Stdio::inherit()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let output = match command.output() {
+        Ok(output) => output,
+        Err(error) => {
+            eprintln!("go: run {}: {error}", next.display());
+            return Err(ExitCode::from(126));
+        }
+    };
+    if !output.status.success() {
+        return Err(exit_status_code(output.status));
+    }
+    output_path(output.stdout).ok_or_else(|| {
+        eprintln!("go: go tool -n printed no executable path");
+        ExitCode::from(1)
+    })
+}
+
+fn go_root(next: &Path, program: &OsStr, chdir: Option<&OsStr>) -> Result<OsString, ExitCode> {
+    let mut command = Command::new(next);
+    command.arg0(program);
+    command.args(["env", "GOROOT"]);
+    if let Some(chdir) = chdir {
+        command.current_dir(chdir);
+    }
+    command.env_remove("GOCACHEPROG");
+    command.stdin(Stdio::inherit()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let output = match command.output() {
+        Ok(output) => output,
+        Err(error) => {
+            eprintln!("go: run {}: {error}", next.display());
+            return Err(ExitCode::from(126));
+        }
+    };
+    if !output.status.success() {
+        return Err(exit_status_code(output.status));
+    }
+    output_path(output.stdout).ok_or_else(|| {
+        eprintln!("go: go env GOROOT printed no path");
+        ExitCode::from(1)
+    })
+}
+
+fn output_path(mut bytes: Vec<u8>) -> Option<OsString> {
+    while bytes.last().is_some_and(|&byte| byte == b'\n' || byte == b'\r') {
+        bytes.pop();
+    }
+    if bytes.is_empty() { None } else { Some(OsString::from_vec(bytes)) }
+}
+
+fn exit_status_code(status: ExitStatus) -> ExitCode {
+    if let Some(code) = status.code() {
+        ExitCode::from(code as u8)
+    } else if let Some(signal) = status.signal() {
+        ExitCode::from((128 + signal) as u8)
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn prepend_goroot_bin(goroot_bin: PathBuf, path: Option<OsString>) -> OsString {
+    let mut prefixed = goroot_bin.into_os_string();
+    if let Some(path) = path.filter(|path| !path.is_empty()) {
+        prefixed.push(":");
+        prefixed.push(path);
+    }
+    prefixed
 }
 
 fn next_go(path: &OsStr, own: &Path) -> Option<PathBuf> {
@@ -56,21 +386,6 @@ fn next_go(path: &OsStr, own: &Path) -> Option<PathBuf> {
 fn is_executable(file: &Path) -> bool {
     std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
-
-fn keeps_its_executable_in_gocache(args: &[OsString]) -> bool {
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        match arg.to_str() {
-            Some("-C" | "--C") => {
-                args.next();
-            }
-            Some(flag) if flag.starts_with("-C=") || flag.starts_with("--C=") => {}
-            subcommand => return matches!(subcommand, Some("tool" | "run" | "generate")),
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
