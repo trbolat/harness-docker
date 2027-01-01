@@ -1,14 +1,11 @@
 # shellcheck shell=bash
 # Go build cache daemon hook, sourced by scripts/entrypoint.sh and by
 # test/test-entrypoint-go-cache-daemon.sh. It does nothing unless
-# GO_CACHE_DAEMON is yes, which the compose override sets, so a plain
-# `docker run` without that environment must still start. With the daemon on it
-# creates the daemon's directories owned by the host user, validates the
-# settings in the foreground with `supervise --check` (fail-closed: a bad
-# setting stops the container start) and starts the supervisor in the
-# background as the host user. Every setting is required and named in the
-# failure; the controller does not validate their syntax. See docs/setup.md
-# and docs/go-cache-daemon-spec.md.
+# GO_CACHE_DAEMON is yes, which the compose override sets, so that a plain
+# `docker run` without that environment still starts. The settings are checked
+# in the foreground because a bad one has to stop the container start, which a
+# supervisor in the background cannot do. See docs/setup.md and
+# docs/go-cache-daemon-spec.md.
 if [[ "${GO_CACHE_DAEMON:-}" == yes ]]; then
   go_cache_daemon_flags=(
     --socket "${GO_CACHE_DAEMON_SOCKET:?GO_CACHE_DAEMON_SOCKET must be set when GO_CACHE_DAEMON=yes}"

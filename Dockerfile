@@ -432,14 +432,11 @@ RUN set -eu; \
       /out/usr/local/bin/mimirtool version; \
     fi
 
-# The Go build cache daemon stage: a small Rust binary built from
-# go-cache-daemon/ (Cargo.toml, Cargo.lock and src/ only, so a local tests/ or
-# target/ never reaches the build). It copies the Rust toolchain from
-# install-rust, builds offline with the locked standard-library-only crate in a
-# target directory inside the stage, and installs the binary as
-# /usr/local/bin/go-cache-daemon. With GO_CACHE_DAEMON off /out stays empty;
-# with yes and no cargo in the stage (Rust off) the build stops with a message
-# instead of a stub-cargo error. See docs/setup.md and
+# The Go build cache daemon stage. Only Cargo.toml, Cargo.lock and src/ are
+# copied, so a local tests/ or target/ never reaches the build, and the crate
+# uses the standard library only, so it builds offline. With GO_CACHE_DAEMON off
+# /out stays empty. With yes and Rust off the stage has no cargo, and it says so
+# itself rather than failing on the stub cargo. See docs/setup.md and
 # docs/go-cache-daemon-spec.md.
 FROM base AS build-go-cache-daemon
 ARG GO_CACHE_DAEMON=""
@@ -966,13 +963,12 @@ RUN chmod +x /usr/bin/git /usr/bin/docker /usr/local/bin/entrypoint.sh /usr/loca
     && ln -sf /usr/local/bin/harness-notifier /usr/local/bin/vibe-notifier \
     && ln -sf /usr/local/bin/harness-notifier /usr/local/bin/opencode-notifier \
     && ln -sf /usr/local/bin/harness-notifier /usr/local/bin/agy-notifier
-# With GO_CACHE_DAEMON on, the binary installed from build-go-cache-daemon is
-# linked as the guarded go: a `go` symlink resolves go with argv[0] `go`, which
-# the binary runs as a pass-through without GOCACHEPROG so `go tool` and `go
-# run` keep Go's own executable cache. guard-bin is ahead of the mise shims and
-# /usr/local/go/bin on PATH and scripts/profile-path.sh puts it back in login
-# shells. `supervise --check` with no flags must be refused, which proves the
-# binary executes in this image.
+# With GO_CACHE_DAEMON on, the daemon binary is also linked as the guarded `go`.
+# Run under that name it passes through to the real go, and drops GOCACHEPROG
+# for `go tool`, `go run` and `go generate` so they keep Go's own executable
+# cache. guard-bin is ahead of the mise shims and /usr/local/go/bin on PATH, and
+# scripts/profile-path.sh puts it back in login shells. `supervise --check` with
+# no flags must be refused, which proves the binary executes in this image.
 ARG GO_CACHE_DAEMON=""
 RUN set -eu; \
     if [ "$GO_CACHE_DAEMON" = yes ]; then \

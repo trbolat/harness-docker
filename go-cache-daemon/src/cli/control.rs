@@ -4,8 +4,6 @@ use std::path::Path;
 use super::{Failure, FlagSet, Kind};
 use crate::wire::{Conn, Op, Request};
 
-/// Parses --socket and connects; the positional arguments stay in the returned
-/// flag set.
 fn dial(name: &'static str, args: &[String]) -> Result<(Conn, FlagSet), Failure> {
     let mut flags = FlagSet::new(name, &[("socket", Kind::Text, "unix socket of the daemon")]);
     flags.parse(args)?;

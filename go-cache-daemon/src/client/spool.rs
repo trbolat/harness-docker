@@ -87,7 +87,6 @@ impl Spool {
         files::create_temp(&self.fallback_dir, "tmp-")
     }
 
-    /// Continues the body in a file of the fallback directory.
     fn move_to_fallback(&mut self) -> io::Result<()> {
         let (mut copied, path) = self.create_fallback()?;
         // The daemon may have moved the file, so it is read through the open

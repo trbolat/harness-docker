@@ -79,7 +79,6 @@ pub fn send_signal(pid: u32, signum: u8) -> io::Result<()> {
     Ok(())
 }
 
-/// The user and system time of this process.
 pub fn own_cpu_seconds() -> io::Result<f64> {
     let mut usage: Rusage = unsafe { std::mem::zeroed() };
     if unsafe { getrusage(RUSAGE_SELF, &mut usage) } != 0 {

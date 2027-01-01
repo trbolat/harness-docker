@@ -16,7 +16,6 @@ impl Locked<'_> {
         self.outputs.remove(&id);
     }
 
-    /// Forgets one action.
     pub(super) fn detach(&mut self, action: ActionId) {
         let Some(entry) = self.entries.remove(&action) else { return };
         let id = entry.output;

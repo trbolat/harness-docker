@@ -64,7 +64,6 @@ impl Daemon {
         }
     }
 
-    /// Trims the RAM tier and writes the store events the trim produced.
     pub fn trim_ram(&self) {
         self.store.trim_ram();
         self.record_store_events();

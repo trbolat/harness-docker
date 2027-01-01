@@ -1,5 +1,6 @@
-//! A removed worktree is the one sign that its entries are done with which needs
-//! nobody to send a hint: the daemon knows every root from the clients' hellos.
+//! Forgets the entries of removed worktrees. Nobody has to send a hint for a
+//! removed worktree, since the daemon learns every root from the clients' hellos
+//! and can see for itself that one is gone.
 
 use std::io;
 use std::sync::Arc;
@@ -9,7 +10,6 @@ use std::time::Duration;
 use super::Daemon;
 use super::background::Background;
 
-/// Looks for removed worktrees every `every`.
 pub(super) fn start(daemon: Arc<Daemon>, every: Duration) -> Background {
     Background::start(move |stopped| {
         while stopped.recv_timeout(every) == Err(RecvTimeoutError::Timeout) {

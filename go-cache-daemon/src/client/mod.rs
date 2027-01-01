@@ -36,7 +36,6 @@ struct Client {
     daemon: Conn,
     /// Where the daemon wants bodies; None without a daemon.
     tmp_dir: Option<PathBuf>,
-    /// The requests of the go command not yet answered.
     unanswered: Unanswered,
     notice: Arc<FallbackNotice>,
     report: Mutex<ClientReport>,
@@ -211,7 +210,6 @@ impl Client {
         self.unanswered.end();
     }
 
-    /// Waits for the answers still owed and reports to the daemon.
     fn finish(&self) {
         self.unanswered.wait();
         let mut report = self.report.lock().unwrap().clone();
