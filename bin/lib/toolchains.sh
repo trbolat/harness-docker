@@ -12,7 +12,11 @@
 # toolchain has no version and no host tool to mirror either, so it is switched
 # by SECURITY_TOOLCHAIN=yes|no (default no). The observability toolchain has no
 # version and no host tool to mirror either, so it is switched by
-# OBSERVABILITY_TOOLCHAIN=yes|no (default no). The Slack CLI tool is
+# OBSERVABILITY_TOOLCHAIN=yes|no (default no). The Go build cache daemon has
+# no host version to mirror either, so it is switched by GO_CACHE_DAEMON=yes|no
+# (default no); yes needs both the Go and Rust toolchains on and adds the
+# daemon's settings and GOCACHEPROG to the container environment through
+# toolchain_compose_yaml. The Slack CLI tool is
 # switched by SLACKCLI_TOOL=yes|auto|no (default auto) and resolved into a
 # SLACKCLI_VERSION build argument the same way: an empty version installs
 # nothing, and a set one installs the pinned release from the Dockerfile (the
@@ -208,12 +212,14 @@ toolchain_resolve_one() {
 }
 
 # Validate and resolve both toolchains, the browser, security audit and
-# observability toolchains, and the Slack CLI and mise tools; exports
+# observability toolchains, the Go build cache daemon switch and the Slack CLI
+# and mise tools; exports
 # GO_TOOLCHAIN, RUST_TOOLCHAIN, GO_VERSION and RUST_VERSION (empty when off),
 # JAVA_TOOLCHAIN and JAVA_VERSION (empty when off),
 # E2E_BROWSER_TOOLCHAIN (yes or no), BROWSER_VERSION, SECURITY_TOOLCHAIN (yes
 # or no), SECURITY_VERSION, OBSERVABILITY_TOOLCHAIN (yes or no),
-# OBSERVABILITY_VERSION, SLACKCLI_TOOL, SLACKCLI_VERSION, MISE_TOOL and
+# OBSERVABILITY_VERSION, GO_CACHE_DAEMON (yes or no) and
+# GO_CACHE_DAEMON_VERSION, SLACKCLI_TOOL, SLACKCLI_VERSION, MISE_TOOL and
 # MISE_VERSION.
 # With the browser toolchain on, toolchain_compose_yaml adds the driver
 # variables that point Node browser drivers at the system Chromium to the
@@ -226,6 +232,7 @@ resolve_toolchains() {
   E2E_BROWSER_TOOLCHAIN="${E2E_BROWSER_TOOLCHAIN:-no}"
   SECURITY_TOOLCHAIN="${SECURITY_TOOLCHAIN:-no}"
   OBSERVABILITY_TOOLCHAIN="${OBSERVABILITY_TOOLCHAIN:-no}"
+  GO_CACHE_DAEMON="${GO_CACHE_DAEMON:-no}"
   toolchain_resolve_one Go "$GO_TOOLCHAIN" "${GO_VERSION:-}" "$(toolchain_host_go)" toolchain_latest_go GO
   GO_VERSION="$TOOLCHAIN_RESULT"; GO_NOTE="$TOOLCHAIN_NOTE"
   toolchain_resolve_one Rust "$RUST_TOOLCHAIN" "${RUST_VERSION:-}" "$(toolchain_host_rust)" toolchain_latest_rust RUST
@@ -317,6 +324,25 @@ resolve_toolchains() {
       if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then die "OBSERVABILITY_TOOLCHAIN must be yes or no (got '$OBSERVABILITY_TOOLCHAIN')"; fi
       OBSERVABILITY_NOTE="invalid mode" ;;
   esac
+  # The Go build cache daemon has no host version to resolve and no pin, so
+  # like the observability toolchain its mode is only validated. An invalid
+  # value stops the build but only draws a note outside one. The daemon is
+  # built from source inside the image, so yes needs both language toolchains
+  # in the build: Rust to compile it and Go for the builds it serves.
+  GO_CACHE_DAEMON_VERSION=""
+  GO_CACHE_DAEMON_NOTE=""
+  case "$GO_CACHE_DAEMON" in
+    yes)
+      GO_CACHE_DAEMON_VERSION=daemon
+      if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then
+        [[ -n "$GO_VERSION" && -n "$RUST_VERSION" ]] \
+          || die 'GO_CACHE_DAEMON=yes needs the Rust and Go toolchains on'
+      fi ;;
+    no) ;;
+    *)
+      if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then die "GO_CACHE_DAEMON must be yes or no (got '$GO_CACHE_DAEMON')"; fi
+      GO_CACHE_DAEMON_NOTE="invalid mode" ;;
+  esac
   # The Slack CLI tool resolves like the language toolchains, but there is no
   # host version to mirror: the image installs a pinned upstream release, so
   # the resolved version is only that pin (on) or empty (off). auto reads the
@@ -360,6 +386,7 @@ resolve_toolchains() {
   export E2E_BROWSER_TOOLCHAIN BROWSER_VERSION
   export SECURITY_TOOLCHAIN SECURITY_VERSION
   export OBSERVABILITY_TOOLCHAIN OBSERVABILITY_VERSION
+  export GO_CACHE_DAEMON GO_CACHE_DAEMON_VERSION
   export SLACKCLI_TOOL SLACKCLI_VERSION
   export MISE_TOOL MISE_VERSION
 }
@@ -393,6 +420,7 @@ print_toolchain_summary() {
   toolchain_status_line Mise "$MISE_TOOL" "${MISE_VERSION:-}" "${MISE_NOTE:-}" | sed 's/^/  /'
   toolchain_status_line Audit "$SECURITY_TOOLCHAIN" "${SECURITY_VERSION:-}" "${SECURITY_NOTE:-}" | sed 's/^/  /'
   toolchain_status_line Metrics "$OBSERVABILITY_TOOLCHAIN" "${OBSERVABILITY_VERSION:-}" "${OBSERVABILITY_NOTE:-}" | sed 's/^/  /'
+  toolchain_status_line GoCache "$GO_CACHE_DAEMON" "${GO_CACHE_DAEMON_VERSION:-}" "${GO_CACHE_DAEMON_NOTE:-}" | sed 's/^/  /'
   local slackcli_mount
   slackcli_mount=$(toolchain_slackcli_mount_note)
   [[ -z "$slackcli_mount" ]] || printf '          %s\n' "$slackcli_mount"
@@ -411,6 +439,7 @@ print_toolchain_summary() {
 # from the host (see docs/security.md, Known limitations).
 toolchain_compose_yaml() {
   local volumes="" env="" cargo_home dir quote sccache_dir sccache_size sccache_ok mirror_cargo slackcli_dir
+  local gocacheprog entry value
   # The browser driver variables come from here rather than the image so the
   # image never carries them set-but-empty with the toolchain off: an empty
   # PUPPETEER_EXECUTABLE_PATH would still override a project's .puppeteerrc.
@@ -550,6 +579,43 @@ toolchain_compose_yaml() {
     else
       echo "Warning: could not create Slack CLI state directory $slackcli_dir; skipping mount." >&2
     fi
+  fi
+  # The Go build cache daemon is opt-in: only with GO_CACHE_DAEMON=yes does the
+  # override add the daemon environment, its fixed paths and GOCACHEPROG, so a
+  # container with the flag off keeps Go's own disk cache in GOCACHE unchanged.
+  # TINI_KILL_PROCESS_GROUP is set because compose's init forwards docker stop's
+  # SIGTERM only to the exec'd CMD; without it the background supervisor would
+  # be SIGKILLed before it can forward the signal and flush the cache. The
+  # controller does not validate the values' syntax: the binary does at
+  # container start. See docs/setup.md and docs/go-cache-daemon-spec.md.
+  if [[ "${GO_CACHE_DAEMON:-no}" == yes ]]; then
+    quote="'"
+    [[ -n "$env" ]] || env=$'\n    environment:'
+    env+=$'\n      GO_CACHE_DAEMON: \'yes\''
+    for entry in \
+      "GO_CACHE_DAEMON_SOCKET=/tmp/go-cache-daemon/daemon.sock" \
+      "GO_CACHE_DAEMON_RAM_DIR=/tmp/go-cache-daemon/ram" \
+      "GO_CACHE_DAEMON_RAM_SOFT_MAX=${GO_CACHE_DAEMON_RAM_SOFT_MAX:-4GB}" \
+      "GO_CACHE_DAEMON_RAM_HARD_MAX=${GO_CACHE_DAEMON_RAM_HARD_MAX:-6GB}" \
+      "GO_CACHE_DAEMON_DISK_DIR=$HOST_HOME/.cache/go-cache-daemon/disk" \
+      "GO_CACHE_DAEMON_DISK_MAX=${GO_CACHE_DAEMON_DISK_MAX:-20GB}" \
+      "GO_CACHE_DAEMON_ADMIT=${GO_CACHE_DAEMON_ADMIT:-size_lt:1MB}" \
+      "GO_CACHE_DAEMON_HINT_MODE=${GO_CACHE_DAEMON_HINT_MODE:-drop}" \
+      "GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT=${GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT:-true}" \
+      "GO_CACHE_DAEMON_WATCH_WORKTREES=${GO_CACHE_DAEMON_WATCH_WORKTREES:-10s}" \
+      "GO_CACHE_DAEMON_IDLE_SHRINK=${GO_CACHE_DAEMON_IDLE_SHRINK:-30m}" \
+      "GO_CACHE_DAEMON_STATS_INTERVAL=${GO_CACHE_DAEMON_STATS_INTERVAL:-60s}" \
+      "GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN=${GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN:-true}" \
+      "GO_CACHE_DAEMON_LOG_DIR=${GO_CACHE_DAEMON_LOG_DIR:-$HOST_HOME/.cache/go-cache-daemon/log}" \
+      "GO_CACHE_DAEMON_FALLBACK_DIR=/tmp/go-cache-daemon/fallback" \
+      "GO_CACHE_DAEMON_RPC_TIMEOUT=${GO_CACHE_DAEMON_RPC_TIMEOUT:-10s}"
+    do
+      value="${entry#*=}"
+      env+=$'\n      '"${entry%%=*}"': '"'${value//$quote/$quote$quote}'"
+    done
+    gocacheprog="/usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/daemon.sock --fallback-dir /tmp/go-cache-daemon/fallback --rpc-timeout ${GO_CACHE_DAEMON_RPC_TIMEOUT:-10s} --log-dir ${GO_CACHE_DAEMON_LOG_DIR:-$HOST_HOME/.cache/go-cache-daemon/log}"
+    env+=$'\n      GOCACHEPROG: '"'${gocacheprog//$quote/$quote$quote}'"
+    env+=$'\n      TINI_KILL_PROCESS_GROUP: \'1\''
   fi
   [[ -n "$volumes$env" ]] || return 0
   printf 'services:\n  harness:'

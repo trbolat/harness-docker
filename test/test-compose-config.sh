@@ -23,7 +23,7 @@ for files in '-f docker-compose.yml' '-f docker-compose.yml -f config/docker-com
   for key in DOCKER_HOST GOCACHE GO_CACHE_CAP_GB GITHUB_TOKEN GITLAB_TOKEN OPENAI_API_KEY ANTHROPIC_API_KEY MISTRAL_API_KEY GEMINI_API_KEY CLAUDE_CONFIG_DIR CODEX_HOME PI_CODING_AGENT_DIR VIBE_HOME AWS_AI_PROXY_ENABLED; do grep -q "^      $key:" "$TMP/out"; done
   for key in OPENCODE_CONFIG_DIR XDG_CONFIG_HOME XDG_DATA_HOME; do if grep -q "^      $key:" "$TMP/out"; then exit 1; fi; done
   if grep -Fq "$home/go/pkg" "$TMP/out"; then exit 1; fi  # added by the toolchain override only
-  for arg in HOST_UID HOST_USER HOST_HOME GO_VERSION RUST_VERSION E2E_BROWSER_TOOLCHAIN SECURITY_TOOLCHAIN OBSERVABILITY_TOOLCHAIN SLACKCLI_VERSION MISE_VERSION CONTAINER_SHELL EXTRA_PACKAGES EXTRA_GO_PACKAGES EXTRA_CARGO_PACKAGES EXTRA_NPM_PACKAGES CC_VERSION CODEX_VERSION PI_VERSION VIBE_VERSION OPENCODE_VERSION AGY_VERSION VERSION; do grep -q "^        $arg:" "$TMP/out"; done
+  for arg in HOST_UID HOST_USER HOST_HOME GO_VERSION RUST_VERSION E2E_BROWSER_TOOLCHAIN SECURITY_TOOLCHAIN OBSERVABILITY_TOOLCHAIN GO_CACHE_DAEMON SLACKCLI_VERSION MISE_VERSION CONTAINER_SHELL EXTRA_PACKAGES EXTRA_GO_PACKAGES EXTRA_CARGO_PACKAGES EXTRA_NPM_PACKAGES CC_VERSION CODEX_VERSION PI_VERSION VIBE_VERSION OPENCODE_VERSION AGY_VERSION VERSION; do grep -q "^        $arg:" "$TMP/out"; done
   grep -q '^        MISE_VERSION: ""$' "$TMP/out"
   env -i "${common[@]}" MISE_VERSION=2026.12.10 docker compose --env-file /dev/null "${compose_files[@]}" config > "$TMP/mise"
   grep -Fxq '        MISE_VERSION: 2026.12.10' "$TMP/mise"
@@ -31,6 +31,14 @@ for files in '-f docker-compose.yml' '-f docker-compose.yml -f config/docker-com
   grep -Fxq '        OBSERVABILITY_TOOLCHAIN: ""' "$TMP/out"
   env -i "${common[@]}" OBSERVABILITY_TOOLCHAIN=yes docker compose --env-file /dev/null "${compose_files[@]}" config > "$TMP/observability"
   grep -Fxq '        OBSERVABILITY_TOOLCHAIN: "yes"' "$TMP/observability"
+  # The Go build cache daemon switch reaches the build as a build arg when on
+  # and off; its container environment comes only from the controller's
+  # override, so with the flag off the rendered config carries none of it.
+  grep -Fxq '        GO_CACHE_DAEMON: ""' "$TMP/out"
+  env -i "${common[@]}" GO_CACHE_DAEMON=yes docker compose --env-file /dev/null "${compose_files[@]}" config > "$TMP/go-cache-daemon-arg"
+  grep -Fxq '        GO_CACHE_DAEMON: "yes"' "$TMP/go-cache-daemon-arg"
+  if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' "$TMP/out"; then echo 'go cache daemon environment present while the flag is off' >&2; exit 1; fi
+  if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' "$TMP/go-cache-daemon-arg"; then echo 'go cache daemon environment must come from the controller override only' >&2; exit 1; fi
   if grep -Fq "$home/.config/mise" "$TMP/out"; then exit 1; fi
   # The driver variables come only from the controller's toolchain override,
   # never as build arguments or image-level environment entries.
@@ -45,4 +53,66 @@ for files in '-f docker-compose.yml' '-f docker-compose.yml -f config/docker-com
 done
 # The image itself trusts no mise config.
 if grep -Fq 'MISE_TRUSTED_CONFIG_PATHS' Dockerfile; then exit 1; fi
+
+# The Go build cache daemon on: the controller's toolchain override adds the
+# daemon environment with every default setting, the fixed paths, GOCACHEPROG
+# and TINI_KILL_PROCESS_GROUP, and the switch reaches the build as an arg. The
+# image itself carries none of these variables.
+render_daemon_override() { # VAR=value... -> the toolchain compose override
+  (
+    export HOST_HOME="$home" HOME="$home"
+    unset GO_TOOLCHAIN RUST_TOOLCHAIN GO_VERSION RUST_VERSION EXTRA_GO_PACKAGES EXTRA_CARGO_PACKAGES \
+      JAVA_TOOLCHAIN JAVA_VERSION E2E_BROWSER_TOOLCHAIN BROWSER_VERSION \
+      SECURITY_TOOLCHAIN SECURITY_VERSION OBSERVABILITY_TOOLCHAIN OBSERVABILITY_VERSION \
+      GO_CACHE_DAEMON GO_CACHE_DAEMON_VERSION \
+      GO_CACHE_DAEMON_SOCKET GO_CACHE_DAEMON_RAM_DIR GO_CACHE_DAEMON_RAM_SOFT_MAX \
+      GO_CACHE_DAEMON_RAM_HARD_MAX GO_CACHE_DAEMON_DISK_DIR GO_CACHE_DAEMON_DISK_MAX \
+      GO_CACHE_DAEMON_ADMIT GO_CACHE_DAEMON_HINT_MODE GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT \
+      GO_CACHE_DAEMON_WATCH_WORKTREES GO_CACHE_DAEMON_IDLE_SHRINK \
+      GO_CACHE_DAEMON_STATS_INTERVAL GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN \
+      GO_CACHE_DAEMON_LOG_DIR GO_CACHE_DAEMON_FALLBACK_DIR GO_CACHE_DAEMON_RPC_TIMEOUT \
+      GOPATH CARGO_HOME SCCACHE SCCACHE_DIR SCCACHE_CACHE_SIZE RUSTUP_SANDBOX_DIR \
+      SLACKCLI_TOOL SLACKCLI_VERSION MISE_TOOL MISE_VERSION
+    for kv in "$@"; do export "${kv?}"; done
+    # shellcheck source=bin/lib/toolchains.sh
+    source "$ROOT/bin/lib/toolchains.sh"
+    printf '%s\n' "$(toolchain_compose_yaml)"
+  )
+}
+render_daemon_override GO_CACHE_DAEMON=yes > "$TMP/daemon-override.yml"
+env -i "${common[@]}" GO_CACHE_DAEMON=yes docker compose --env-file /dev/null \
+  -f docker-compose.yml -f "$TMP/daemon-override.yml" config > "$TMP/daemon"
+for entry in \
+  'GO_CACHE_DAEMON: "yes"' \
+  'GO_CACHE_DAEMON_SOCKET: /tmp/go-cache-daemon/daemon.sock' \
+  'GO_CACHE_DAEMON_RAM_DIR: /tmp/go-cache-daemon/ram' \
+  'GO_CACHE_DAEMON_RAM_SOFT_MAX: 4GB' \
+  'GO_CACHE_DAEMON_RAM_HARD_MAX: 6GB' \
+  "GO_CACHE_DAEMON_DISK_DIR: $home/.cache/go-cache-daemon/disk" \
+  'GO_CACHE_DAEMON_DISK_MAX: 20GB' \
+  'GO_CACHE_DAEMON_ADMIT: size_lt:1MB' \
+  'GO_CACHE_DAEMON_HINT_MODE: drop' \
+  'GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT: "true"' \
+  'GO_CACHE_DAEMON_WATCH_WORKTREES: 10s' \
+  'GO_CACHE_DAEMON_IDLE_SHRINK: 30m' \
+  'GO_CACHE_DAEMON_STATS_INTERVAL: 60s' \
+  'GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN: "true"' \
+  "GO_CACHE_DAEMON_LOG_DIR: $home/.cache/go-cache-daemon/log" \
+  'GO_CACHE_DAEMON_FALLBACK_DIR: /tmp/go-cache-daemon/fallback' \
+  'GO_CACHE_DAEMON_RPC_TIMEOUT: 10s' \
+  'TINI_KILL_PROCESS_GROUP: "1"'
+do
+  grep -Fxq "      $entry" "$TMP/daemon" || { echo "go cache daemon environment missing: $entry" >&2; exit 1; }
+done
+# The long GOCACHEPROG value is wrapped by compose config; both halves stay
+# contiguous text of the single value.
+grep -Fq '      GOCACHEPROG: /usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/daemon.sock' "$TMP/daemon"
+grep -Fq -- "--fallback-dir /tmp/go-cache-daemon/fallback --rpc-timeout 10s --log-dir $home/.cache/go-cache-daemon/log" "$TMP/daemon"
+grep -Fxq '        GO_CACHE_DAEMON: "yes"' "$TMP/daemon"
+# The flag off renders no daemon environment at all.
+if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' "$TMP/out"; then exit 1; fi
+grep -Fq 'ARG GO_CACHE_DAEMON=""' Dockerfile
+grep -Fq 'COPY --from=build-go-cache-daemon /out/ /' Dockerfile
+if grep -Eq '^ENV (GO_CACHE_DAEMON|GOCACHEPROG|TINI_KILL_PROCESS_GROUP)' Dockerfile; then echo 'go cache daemon variables must not be image ENV' >&2; exit 1; fi
+if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' docker-compose.yml; then echo 'go cache daemon variables must not be in the base compose file' >&2; exit 1; fi
 echo 'compose config: ok'
