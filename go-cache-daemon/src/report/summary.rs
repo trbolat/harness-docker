@@ -22,6 +22,8 @@ pub struct Summary {
     spill_bytes: i64,
     idle_shrinks: i64,
     worktree_drops: i64,
+    stale_ram_removals: i64,
+    stale_ram_bytes: i64,
     fallbacks: BTreeMap<String, i64>,
     disk_bytes_written: i64,
     hits_ram: i64,
@@ -58,6 +60,10 @@ impl Summary {
             Event::SpillStart => self.spill_episodes += 1,
             Event::IdleShrink => self.idle_shrinks += 1,
             Event::WorktreeDrop => self.worktree_drops += 1,
+            Event::StaleRamRemoved { bytes } => {
+                self.stale_ram_removals += 1;
+                self.stale_ram_bytes += bytes;
+            }
             Event::Fallback { reason } => *self.fallbacks.entry(reason.clone()).or_default() += 1,
             Event::Other => {}
         }
@@ -158,6 +164,7 @@ impl Display for Summary {
             ("spill", spill),
             ("idle shrinks", self.idle_shrinks.to_string()),
             ("worktree drops", self.worktree_drops.to_string()),
+            ("stale RAM removed", format!("{} ({})", self.stale_ram_removals, bytesize::format(self.stale_ram_bytes))),
             ("client fallbacks", total_by_cause(fallbacks)),
             ("disk written", bytesize::format(self.disk_bytes_written)),
             ("hit rate", self.hit_rate()),

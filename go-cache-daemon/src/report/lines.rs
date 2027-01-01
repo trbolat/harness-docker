@@ -33,6 +33,9 @@ pub enum Event {
     SpillStart,
     IdleShrink,
     WorktreeDrop,
+    StaleRamRemoved {
+        bytes: i64,
+    },
     Fallback {
         reason: String,
     },
@@ -79,6 +82,7 @@ impl EventLine {
             "spill_start" => Event::SpillStart,
             "idle_shrink" => Event::IdleShrink,
             "worktree_drop" => Event::WorktreeDrop,
+            "stale_ram_removed" => Event::StaleRamRemoved { bytes: int(&line, "bytes")? },
             "fallback" => Event::Fallback { reason: string(&line, "reason")? },
             _ => Event::Other,
         };

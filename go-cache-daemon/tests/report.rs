@@ -209,6 +209,14 @@ fn a_window_is_summed_up_per_container() {
     push(event(at(base, 3), "daemon", 100, "idle_shrink", |_| {}));
     push(event(at(base, 4), "daemon", 100, "worktree_drop", |_| {}));
     push(event(at(base, 5), "daemon", 100, "worktree_drop", |_| {}));
+    push(event(at(base, 10), "daemon", 100, "stale_ram_removed", |object| {
+        object.string("dir", "run-1");
+        object.int("bytes", 2 * MIB);
+    }));
+    push(event(at(base, 11), "daemon", 100, "stale_ram_removed", |object| {
+        object.string("dir", "o");
+        object.int("bytes", 4 * MIB);
+    }));
     push(event(at(base, 6), "client", 9, "fallback", |object| {
         object.string("reason", "daemon_gone");
         object.string("op", "hello");
@@ -242,6 +250,7 @@ container-a
   spill             25.0MB (episodes: 1, files: 3)
   idle shrinks      1
   worktree drops    2
+  stale RAM removed 2 (6.0MB)
   client fallbacks  3 (daemon_gone: 2, ram_dir_full: 1)
   disk written      562.0MB
   hit rate          90.5% of 1050 gets (RAM 900, disk 50, misses 100)
@@ -258,6 +267,7 @@ container-b
   spill             0 bytes (episodes: 0, files: 0)
   idle shrinks      0
   worktree drops    0
+  stale RAM removed 0 (0 bytes)
   client fallbacks  0
   disk written      0 bytes
   hit rate          no gets

@@ -10,7 +10,10 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use support::{BINARY, Daemon, Scratch, command_line, daemon_flags, log_events, scratch_root};
+use support::{
+    BINARY, Daemon, SIGKILL, SIGTERM, Scratch, Supervisor, command_line, daemon_flags, log_events, scratch_root,
+    send_signal,
+};
 
 /// The warning a client prints once when it builds without the daemon.
 const DEGRADED: &str = "without the daemon's cache";
@@ -271,6 +274,138 @@ fn a_flush_on_shutdown_starts_the_next_daemon_warm() {
 
     assert!(second.counter("gets") > 0 && second.counter("misses") <= 2);
     second.shutdown();
+}
+
+const HEAVY_MODULE_MAIN: &str = "package main\n\nimport (\n\t_ \"archive/zip\"\n\t_ \"crypto/tls\"\n\t_ \"database/sql\"\n\t_ \"encoding/json\"\n\t_ \"net/http\"\n\t_ \"text/template\"\n)\n\nfunc main() {}\n";
+
+fn heavy_module(root: &Path, name: &str) {
+    std::fs::create_dir_all(root).unwrap();
+    let old = SystemTime::now() - Duration::from_secs(60);
+    for (file, text) in [("go.mod", format!("module {name}\n\ngo 1.24\n")), ("main.go", HEAVY_MODULE_MAIN.to_owned())] {
+        let path = root.join(file);
+        std::fs::write(&path, text).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+    }
+}
+
+fn wait_for_stats(supervisor: &Supervisor, what: &str, mut ready: impl FnMut(&go_cache_daemon::json::Value) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let out = supervisor.control("stats");
+        if out.status.success()
+            && let Ok(stats) = go_cache_daemon::json::parse(String::from_utf8_lossy(&out.stdout).trim_end())
+            && ready(&stats)
+        {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}: {}", supervisor.log());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for_event(supervisor: &Supervisor, scratch: &Scratch, source: &str, event: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !log_events(Path::new(&scratch.path("log")))
+        .iter()
+        .any(|line| line.string("event").unwrap() == event && line.string("src").unwrap() == source)
+    {
+        assert!(Instant::now() < deadline, "no {event} event: {}", supervisor.log());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+// A go command keeps the RAM paths the daemon handed it until the command
+// ends; the RAM directory of the run that died must stay until then.
+#[test]
+fn a_restart_keeps_the_ram_files_of_running_builds_until_they_end() {
+    let _turn = take_turn();
+    const BUILDS: usize = 6;
+    let scratch = Scratch::new();
+    let supervisor = Supervisor::start(&scratch, &[("inject-delay", "5ms")]);
+    for i in 0..BUILDS {
+        heavy_module(&scratch.0.join(format!("m{i}")), &format!("m{i}"));
+    }
+    let program = format!(
+        "{BINARY} client --socket {} --fallback-dir {} --rpc-timeout 30s --log-dir {}",
+        scratch.socket(),
+        scratch.path("fallback"),
+        scratch.path("log")
+    );
+    let cache = scratch.path("gocache");
+    let build = |i: usize| {
+        let module = scratch.0.join(format!("m{i}"));
+        let output = scratch.path(&format!("out{i}"));
+        let (program, cache) = (program.clone(), cache.clone());
+        move || {
+            let out = Command::new("go")
+                .args(["build", "-o", &output, "."])
+                .current_dir(&module)
+                .env("PWD", &module)
+                .envs([
+                    ("GOCACHE", cache.as_str()),
+                    ("GOCACHEPROG", program.as_str()),
+                    ("GOFLAGS", ""),
+                    ("GOPROXY", "off"),
+                ])
+                .output()
+                .unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+        }
+    };
+
+    std::thread::scope(|scope| {
+        // The first build fills the RAM tier, so the others get hits whose RAM
+        // paths they still use when the daemon dies.
+        let first = scope.spawn(build(0));
+        wait_for_stats(&supervisor, "the first build", |stats| stats.int("puts").unwrap() >= 120);
+        let rest: Vec<_> = (1..BUILDS).map(|i| scope.spawn(build(i))).collect();
+        wait_for_stats(&supervisor, "hits of the concurrent builds", |stats| stats.int("hits_ram").unwrap() >= 40);
+        let out = supervisor.control("stats");
+        assert!(out.status.success(), "stats: {out:?}");
+        let puts_at_hits =
+            go_cache_daemon::json::parse(String::from_utf8_lossy(&out.stdout).trim_end()).unwrap().int("puts").unwrap();
+        wait_for_stats(&supervisor, "the builds after the hits", |stats| {
+            stats.int("puts").unwrap() >= puts_at_hits + 50
+        });
+
+        let events = log_events(Path::new(&scratch.path("log")));
+        let started = events
+            .iter()
+            .rfind(|line| line.string("src").unwrap() == "daemon" && line.string("event").unwrap() == "start")
+            .expect("a daemon start event");
+        let old_run_started = started.int("t").unwrap();
+        send_signal(started.int("pid").unwrap(), SIGKILL).unwrap();
+        wait_for_event(&supervisor, &scratch, "supervisor", "daemon_restart");
+        supervisor.wait_for_daemon();
+
+        let results: Vec<(bool, String)> =
+            std::iter::once(first).chain(rest).map(|handle| handle.join().unwrap()).collect();
+        for (i, (ok, stderr)) in results.iter().enumerate() {
+            assert!(*ok, "build {i} failed: {stderr}");
+        }
+
+        let stale_dir = format!("run-{old_run_started}");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let removed = loop {
+            let removed: Vec<_> = log_events(Path::new(&scratch.path("log")))
+                .into_iter()
+                .filter(|line| line.string("event").unwrap() == "stale_ram_removed")
+                .collect();
+            if !removed.is_empty() {
+                break removed;
+            }
+            assert!(Instant::now() < deadline, "no stale_ram_removed event: {}", supervisor.log());
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].string("dir").unwrap(), stale_dir);
+        assert!(removed[0].int("bytes").unwrap() > 0);
+        assert!(!scratch.0.join("ram").join(&stale_dir).exists());
+    });
+
+    supervisor.send_signal(SIGTERM);
+    let status = supervisor.wait();
+    assert!(status.success(), "supervisor exit {status}");
 }
 
 fn exit_and_stderr(binary: &str, args: &[String]) -> (i32, String) {

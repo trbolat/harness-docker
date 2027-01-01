@@ -2,14 +2,16 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use go_cache_daemon::store::OutputId;
 use go_cache_daemon::wire::{CallError, Conn, Hello, Op, Request, Response};
-use support::{Daemon, Scratch, log_events};
+use support::{BINARY, Daemon, Scratch, log_events};
 
 fn hello_from(worktree: &str) -> Request {
     let hello = Hello { pid: 7, cwd: worktree.into(), worktree: worktree.into(), session: "session".into() };
@@ -241,6 +243,77 @@ fn an_idle_daemon_empties_its_ram_once_per_idle_period() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(idle_shrinks(Path::new(&log)).len(), 2);
+    daemon.shutdown();
+}
+
+fn stale_removals(log: &Path) -> Vec<go_cache_daemon::json::Value> {
+    log_events(log).into_iter().filter(|event| event.string("event").unwrap() == "stale_ram_removed").collect()
+}
+
+// A go command keeps the RAM paths of its run until it ends, so a restarted
+// daemon must leave the earlier run's directories alone while such a client is
+// alive.
+#[test]
+fn a_stale_run_directory_is_removed_once_no_older_client_is_alive() {
+    let scratch = Scratch::new();
+    let log = scratch.path("log");
+    let ram = scratch.0.join("ram");
+    std::fs::create_dir_all(ram.join("run-1/o")).unwrap();
+    std::fs::write(ram.join("run-1/o/body"), [b'x'; 100]).unwrap();
+    std::fs::create_dir_all(ram.join("o")).unwrap();
+    std::fs::write(ram.join("o/body"), [b'y'; 40]).unwrap();
+
+    let holding = UnixListener::bind(scratch.path("hold.sock")).unwrap();
+    let mut client = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.path("hold.sock"),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "5s",
+            "--log-dir",
+            &log,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _stdin = client.stdin.take().unwrap();
+    let (_held, _) = holding.accept().unwrap();
+    // The daemon counts a client whose start tick is not later than its own as
+    // older; ticks are coarse, so let the clock move on before it starts.
+    std::thread::sleep(Duration::from_millis(50));
+
+    let daemon = Daemon::start(&scratch, &[]);
+    assert!(ram.join("run-1").exists() && ram.join("o").exists());
+    assert!(stale_removals(Path::new(&log)).is_empty());
+
+    // A whole scan period passes with the client alive.
+    std::thread::sleep(Duration::from_secs(12));
+    assert!(ram.join("run-1").exists() && ram.join("o").exists());
+    assert!(stale_removals(Path::new(&log)).is_empty());
+
+    client.kill().unwrap();
+    client.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while stale_removals(Path::new(&log)).len() < 2 {
+        assert!(Instant::now() < deadline, "the stale directories were not removed: {}", daemon.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let removed: BTreeSet<(String, i64)> = stale_removals(Path::new(&log))
+        .into_iter()
+        .map(|event| (event.string("dir").unwrap(), event.int("bytes").unwrap()))
+        .collect();
+    assert_eq!(removed, BTreeSet::from([("run-1".to_owned(), 100), ("o".to_owned(), 40)]));
+    assert!(!ram.join("run-1").exists() && !ram.join("o").exists());
+    let left: Vec<_> =
+        std::fs::read_dir(&ram).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].starts_with("run-"), "{left:?}");
     daemon.shutdown();
 }
 

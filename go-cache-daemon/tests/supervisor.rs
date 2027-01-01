@@ -238,6 +238,7 @@ fn the_report_reads_what_a_supervised_daemon_wrote() {
     assert!(report.contains("  restarts          1\n"), "{report}");
     assert!(report.contains("  daemon exits      2 (code 0: 1, signal 9: 1)\n"), "{report}");
     assert!(report.contains("  hard cap reached  1\n"), "{report}");
+    assert!(report.contains("  stale RAM removed 1 ("), "{report}");
     assert!(report.contains("(episodes: 1,"), "{report}");
     assert!(report.contains("2 gets"), "{report}");
     assert!(report.contains("  malformed lines   0\n"), "{report}");

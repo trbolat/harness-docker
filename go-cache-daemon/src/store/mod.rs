@@ -70,10 +70,11 @@ pub struct Store {
 }
 
 impl Store {
-    /// Empties the RAM tier and rebuilds the index of the disk tier.
-    pub fn open(config: Config) -> io::Result<Store> {
+    /// Creates the RAM tier directory of the run `run_started` names and
+    /// rebuilds the index of the disk tier.
+    pub fn open(config: Config, run_started: i64) -> io::Result<Store> {
         let store = Store {
-            ram: Tier::new(config.ram_dir),
+            ram: Tier::new(config.ram_dir.join(format!("run-{run_started}"))),
             disk: Tier::new(config.disk_dir),
             ram_max: config.ram_max,
             ram_hard_max: config.ram_hard_max,
@@ -92,11 +93,13 @@ impl Store {
     }
 
     fn prepare_directories(&self) -> io::Result<()> {
-        for scratch in [self.ram.body_dir(), self.ram.tmp_dir(), self.disk.tmp_dir()] {
-            match std::fs::remove_dir_all(&scratch) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
+        // The RAM tier of an earlier run may still be read by go commands that
+        // were running when that daemon died, so only this run's new directory
+        // is created here; the daemon removes the older ones once those
+        // commands have ended.
+        match std::fs::remove_dir_all(self.disk.tmp_dir()) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
         }
         for dir in
             [self.ram.body_dir(), self.ram.tmp_dir(), self.disk.body_dir(), self.disk.meta_dir(), self.disk.tmp_dir()]

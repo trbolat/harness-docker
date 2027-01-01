@@ -1,6 +1,7 @@
 mod support;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -32,17 +33,25 @@ const DEFAULTS: Settings = Settings {
 const SOFT_CAPPED: Settings = Settings { ram_headroom: 50, ..DEFAULTS };
 
 fn open(scratch: &Scratch, settings: Settings) -> Store {
-    Store::open(Config {
-        ram_dir: scratch.0.join("ram"),
-        disk_dir: scratch.0.join("disk"),
-        ram_max: settings.ram_max,
-        ram_hard_max: settings.ram_max + settings.ram_headroom,
-        disk_max: settings.disk_max,
-        admission: Admission::parse(settings.admit).unwrap(),
-        hint_mode: settings.hint_mode,
-        promote_on_disk_hit: settings.promote,
-        inject_write_back_delay: Duration::ZERO,
-    })
+    static NEXT_RUN: AtomicI64 = AtomicI64::new(1);
+    open_at(scratch, settings, NEXT_RUN.fetch_add(1, Ordering::Relaxed))
+}
+
+fn open_at(scratch: &Scratch, settings: Settings, run_started: i64) -> Store {
+    Store::open(
+        Config {
+            ram_dir: scratch.0.join("ram"),
+            disk_dir: scratch.0.join("disk"),
+            ram_max: settings.ram_max,
+            ram_hard_max: settings.ram_max + settings.ram_headroom,
+            disk_max: settings.disk_max,
+            admission: Admission::parse(settings.admit).unwrap(),
+            hint_mode: settings.hint_mode,
+            promote_on_disk_hit: settings.promote,
+            inject_write_back_delay: Duration::ZERO,
+        },
+        run_started,
+    )
     .unwrap()
 }
 
@@ -321,6 +330,38 @@ fn forget_worktree_keeps_a_pinned_file_until_released() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), body("x", 30));
     store.release(&lease);
     assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn an_empty_ram_directory_gets_only_this_runs_directory() {
+    let scratch = Scratch::new();
+    let store = open_at(&scratch, DEFAULTS, 4242);
+
+    let names: Vec<String> = std::fs::read_dir(scratch.0.join("ram"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, ["run-4242"]);
+    assert!(scratch.0.join("ram/run-4242/o").is_dir());
+    assert!(scratch.0.join("ram/run-4242/tmp").is_dir());
+    assert_eq!(store.ram_tmp_dir(), scratch.0.join("ram/run-4242/tmp"));
+}
+
+#[test]
+fn a_new_run_keeps_the_ram_files_of_the_previous_run() {
+    let scratch = Scratch::new();
+    let first = open_at(&scratch, DEFAULTS, 100);
+    put_released(&first, "old", &body("o", 30));
+    let old_bodies: Vec<_> = std::fs::read_dir(scratch.0.join("ram/run-100/o")).unwrap().collect();
+    assert_eq!(old_bodies.len(), 1);
+    let old_body = old_bodies.into_iter().next().unwrap().unwrap().path();
+    drop(first);
+
+    let second = open_at(&scratch, DEFAULTS, 200);
+
+    assert_eq!(std::fs::read_to_string(&old_body).unwrap(), body("o", 30));
+    let snapshot = second.snapshot();
+    assert_eq!((snapshot.ram_bytes, snapshot.ram_entries), (0, 0));
 }
 
 #[test]

@@ -6,6 +6,7 @@ mod events;
 mod idle;
 mod recording;
 mod session;
+mod stale;
 mod stats;
 mod trimming;
 mod watch;
@@ -22,6 +23,7 @@ use std::time::{Duration, Instant};
 use crate::logs::{EventLog, LineFile, LogDir, Source};
 use crate::store::{self, Store};
 use background::Background;
+use stale::StaleRuns;
 use stats::Activity;
 use trimming::{Trim, Trimming};
 
@@ -50,6 +52,7 @@ struct Daemon {
     stats_log: LineFile,
     events: EventLog,
     run_started: i64,
+    stale: StaleRuns,
     inject_delay: Duration,
     flags: BTreeMap<String, String>,
     stop: mpsc::Sender<Stop>,
@@ -91,10 +94,12 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     let log_dir = LogDir::open(&config.log_dir).map_err(|e| format!("log directory: {e}"))?;
     let stats_log = log_dir.stats().map_err(|e| format!("stats log: {e}"))?;
     let events = log_dir.events(Source::Daemon).map_err(|e| format!("events log: {e}"))?;
-    // Opened only once the socket is ours: it empties the RAM tier, which a
-    // running daemon would still be serving.
-    let store = Store::open(config.store).map_err(|e| format!("open the store: {e}"))?;
     let run_started = crate::timestamp::now_unix_nanos();
+    let ram_dir = config.store.ram_dir.clone();
+    // Opened only once the socket is ours: its disk tier rebuild and the
+    // directories it creates belong to the one serving daemon.
+    let store = Store::open(config.store, run_started).map_err(|e| format!("open the store: {e}"))?;
+    let stale = StaleRuns::discover(&ram_dir, run_started).map_err(|e| format!("stale RAM directories: {e}"))?;
     let (stop, stopped) = mpsc::channel();
     let (trim_requests, asked_trims) = trimming::channel();
     let daemon = Arc::new(Daemon {
@@ -102,6 +107,7 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
         stats_log,
         events,
         run_started,
+        stale,
         inject_delay: config.inject_delay,
         flags: config.flags,
         stop: stop.clone(),
@@ -117,6 +123,9 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
         }
     });
     daemon.record_start();
+    // A container restart leaves no earlier client behind, so the old run's RAM
+    // directories can go before the first client of this run connects.
+    daemon.remove_stale_runs();
     // The stats log is kept up through the drain and the flush.
     let recording = recording::start(daemon.clone(), config.stats_interval);
     let mut housekeeping: Vec<Background> = Vec::new();
