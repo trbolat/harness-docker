@@ -760,11 +760,15 @@ fn a_rewritten_entry_does_not_append_roots_already_logged() {
     assert!(store.get(&other, action("shared")).unwrap().is_some());
     store.release(&other);
 
-    let pressure = store.new_lease("/w/pressure");
-    put(&store, &pressure, "pressure", &body("p", 60));
-    store.release(&pressure);
-    store.forget_worktree("/w/pressure");
+    let first_pressure = store.new_lease("/w/pressure1");
+    put(&store, &first_pressure, "pressure1", &body("p", 60));
+    let second_pressure = store.new_lease("/w/pressure2");
+    put(&store, &second_pressure, "pressure2", &body("q", 60));
     store.release(&holder);
+    store.release(&first_pressure);
+    store.release(&second_pressure);
+    store.forget_worktree("/w/pressure1");
+    store.forget_worktree("/w/pressure2");
 
     let action_id = action("shared").to_string();
     let log_lines = || -> usize {
@@ -774,6 +778,8 @@ fn a_rewritten_entry_does_not_append_roots_already_logged() {
             .sum()
     };
     assert_eq!(log_lines(), 2, "one line per worktree before the rewrite");
+    let snapshot = store.snapshot();
+    assert_eq!((snapshot.ram_entries, snapshot.ram_bytes, snapshot.disk_bytes), (1, 60, 0));
 
     store.empty_ram();
 
