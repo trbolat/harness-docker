@@ -25,24 +25,16 @@ impl HintResult {
 
 impl Store {
     /// Acts on the entries that root used and no live worktree did.
-    pub fn forget_worktree(&self, root: &str) -> HintResult {
+    pub fn forget_worktree(&self, root: &str) -> io::Result<HintResult> {
         self.lock().forget_worktree(root)
-    }
-
-    /// Whether the store still knows the root, which after a failed forget lets
-    /// its caller try again.
-    pub fn knows_worktree(&self, root: &str) -> bool {
-        self.lock().roots.lookup(root).is_some()
     }
 }
 
 impl Locked<'_> {
-    fn forget_worktree(&mut self, root: &str) -> HintResult {
-        let Some(root_id) = self.roots.lookup(root) else { return HintResult::default() };
-        if let Some(path) = self.roots.log(root_id).map(Path::to_path_buf)
-            && !remove_worktree_log(&path)
-        {
-            return HintResult::default();
+    fn forget_worktree(&mut self, root: &str) -> io::Result<HintResult> {
+        let Some(root_id) = self.roots.lookup(root) else { return Ok(HintResult::default()) };
+        if let Some(path) = self.roots.log(root_id).map(Path::to_path_buf) {
+            remove_worktree_log(&path)?;
         }
         let mut hint_result = HintResult::default();
         let mut affected: HashMap<OutputId, i64> = HashMap::new();
@@ -76,17 +68,14 @@ impl Locked<'_> {
         }
         self.counters.hint_dropped += hint_result.dropped;
         self.counters.hint_kept_shared += hint_result.kept_shared;
-        hint_result
+        Ok(hint_result)
     }
 }
 
-fn remove_worktree_log(path: &Path) -> bool {
+fn remove_worktree_log(path: &Path) -> io::Result<()> {
     match std::fs::remove_file(path) {
-        Ok(()) => true,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-        Err(error) => {
-            eprintln!("remove worktree log {}: {error}", path.display());
-            false
-        }
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io::Error::new(error.kind(), format!("remove worktree log {}: {error}", path.display()))),
     }
 }

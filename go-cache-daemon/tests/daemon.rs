@@ -4,6 +4,7 @@ mod support;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -521,6 +522,56 @@ fn a_refused_hello_logs_no_fallback_event() {
     let log = Path::new(&log_dir);
     let fallbacks = if log.exists() { events_named(log, "fallback") } else { Vec::new() };
     assert!(fallbacks.is_empty(), "{fallbacks:?}");
+}
+
+#[test]
+fn hint_reports_a_failed_worktree_log_removal_and_exits_non_zero() {
+    let scratch = Scratch::new();
+    let daemon = Daemon::start(&scratch, &[("ram-max", "1"), ("ram-hard-max", "1")]);
+    let root = scratch.path("dead");
+    std::fs::create_dir(&root).unwrap();
+    let session = connect_from(&scratch, &root);
+    put(&session, 1, b"abcd");
+    close(&session);
+    let log_dir = scratch.0.join("disk/w");
+    assert_eq!(std::fs::read_dir(&log_dir).unwrap().count(), 1);
+    std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+    let out =
+        Command::new(BINARY).args(["hint", "--socket", &scratch.socket(), "forget-worktree", &root]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("remove worktree log"), "{out:?}");
+    std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let out =
+        Command::new(BINARY).args(["hint", "--socket", &scratch.socket(), "forget-worktree", &root]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"dropped\":1"), "{out:?}");
+    assert_eq!(std::fs::read_dir(&log_dir).unwrap().count(), 0);
+    daemon.shutdown();
+}
+
+#[test]
+fn the_watcher_logs_a_failed_worktree_forget_and_retries() {
+    let scratch = Scratch::new();
+    let daemon = Daemon::start(&scratch, &[("ram-max", "1"), ("ram-hard-max", "1"), ("watch-worktrees", "5ms")]);
+    let root = scratch.path("dead");
+    std::fs::create_dir(&root).unwrap();
+    let session = connect_from(&scratch, &root);
+    put(&session, 1, b"abcd");
+    close(&session);
+    let log_dir = scratch.0.join("disk/w");
+    std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    std::fs::remove_dir(&root).unwrap();
+
+    wait_until("a logged forget error", Duration::from_secs(5), || daemon.log().contains("forget worktree"));
+    assert_eq!(daemon.counter("hint_dropped"), 0);
+    std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    wait_until("the retried forget", Duration::from_secs(5), || {
+        daemon.counter("hint_dropped") == 1 && daemon.counter("disk_entries") == 0
+    });
+    daemon.shutdown();
 }
 
 #[test]

@@ -43,10 +43,10 @@ impl Daemon {
                 }
                 Err(_) => {}
             }
-            let hint_result = self.store.forget_worktree(root);
-            if self.store.knows_worktree(root) {
-                return;
-            }
+            let hint_result = match self.store.forget_worktree(root) {
+                Ok(hint_result) => hint_result,
+                Err(error) => return eprintln!("forget worktree {root}: {error}"),
+            };
             sessions.roots.remove(root);
             sessions.activity.watch_removed_worktrees += 1;
             hint_result

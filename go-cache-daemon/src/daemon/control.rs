@@ -13,7 +13,7 @@ impl Daemon {
                 report.finish()
             }
             Op::ForgetWorktree => {
-                let hint_result = self.store.forget_worktree(&request.root);
+                let hint_result = self.store.forget_worktree(&request.root).map_err(|error| error.to_string())?;
                 self.record_worktree_drop(&request.root, &hint_result);
                 hint_result.to_json()
             }

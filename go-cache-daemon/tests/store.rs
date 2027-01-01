@@ -267,7 +267,7 @@ fn forget_worktree_acts_only_on_entries_no_live_worktree_used() {
     store.release(&dead);
     store.release(&live);
 
-    let hint_result = store.forget_worktree("/dead");
+    let hint_result = store.forget_worktree("/dead").unwrap();
 
     assert_eq!(hint_result, HintResult { dropped: 1, bytes: 30, kept_shared: 1 });
     // Room for one more body: lru would evict live-only, so dead-only must
@@ -284,7 +284,7 @@ fn forget_worktree_keeps_a_pinned_file_until_released() {
     let lease = store.new_lease("/dead");
     let path = put(&store, &lease, "x", &body("x", 30));
 
-    store.forget_worktree("/dead");
+    store.forget_worktree("/dead").unwrap();
 
     assert_eq!(std::fs::read_to_string(&path).unwrap(), body("x", 30));
     store.release(&lease);
@@ -355,7 +355,7 @@ fn worktrees_survive_a_restart() {
     drop(first);
 
     let second = open(&scratch, DEFAULTS);
-    let hint_result = second.forget_worktree("/dead");
+    let hint_result = second.forget_worktree("/dead").unwrap();
 
     assert_eq!(hint_result, HintResult { dropped: 1, bytes: 60, kept_shared: 1 });
     assert!(get(&second, "dead-only").is_none());
@@ -406,13 +406,13 @@ fn a_forgotten_worktree_used_again_survives_a_restart() {
     put(&first, &live, "shared", &body("s", 60));
     first.release(&live);
     assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
-    assert_eq!(first.forget_worktree("/dead"), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(first.forget_worktree("/dead").unwrap(), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
     assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
     drop(first);
 
     let second = open(&scratch, settings);
 
-    assert_eq!(second.forget_worktree("/dead"), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(second.forget_worktree("/dead").unwrap(), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
     assert_eq!(get_from(&second, "/live", "shared"), Some(body("s", 60)));
 }
 
@@ -425,13 +425,13 @@ fn a_forgotten_worktree_does_not_come_back_after_a_restart() {
     put(&first, &live, "shared", &body("s", 60));
     first.release(&live);
     assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
-    assert_eq!(first.forget_worktree("/dead"), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(first.forget_worktree("/dead").unwrap(), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
     drop(first);
 
     let second = open(&scratch, settings);
 
-    assert_eq!(second.forget_worktree("/dead"), HintResult::default());
-    assert_eq!(second.forget_worktree("/live"), HintResult { dropped: 1, bytes: 60, kept_shared: 0 });
+    assert_eq!(second.forget_worktree("/dead").unwrap(), HintResult::default());
+    assert_eq!(second.forget_worktree("/live").unwrap(), HintResult { dropped: 1, bytes: 60, kept_shared: 0 });
     assert_eq!(get_from(&second, "/live", "shared"), None);
 }
 
@@ -733,8 +733,8 @@ fn a_rewritten_entry_does_not_append_roots_already_logged() {
     store.release(&holder);
     store.release(&first_pressure);
     store.release(&second_pressure);
-    store.forget_worktree("/w/pressure1");
-    store.forget_worktree("/w/pressure2");
+    store.forget_worktree("/w/pressure1").unwrap();
+    store.forget_worktree("/w/pressure2").unwrap();
 
     let action_id = action("shared").to_string();
     let log_lines = || -> usize {
@@ -771,7 +771,7 @@ fn a_failed_worktree_log_append_is_retried_by_a_later_use() {
 
     let second = open(&scratch, settings);
 
-    assert_eq!(second.forget_worktree("/live"), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(second.forget_worktree("/live").unwrap(), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
     assert_eq!(get_from(&second, "/new", "shared"), Some(body("s", 60)));
 }
 
@@ -808,9 +808,9 @@ fn a_failed_worktree_log_removal_leaves_the_root_for_a_later_forget() {
     let failed = store.forget_worktree("/dead");
     std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-    assert_eq!(failed, HintResult::default());
+    assert!(failed.is_err(), "{failed:?}");
     assert_eq!(get_from(&store, "/dead", "x"), Some(body("x", 60)));
-    assert_eq!(store.forget_worktree("/dead"), HintResult { dropped: 1, bytes: 60, kept_shared: 0 });
+    assert_eq!(store.forget_worktree("/dead").unwrap(), HintResult { dropped: 1, bytes: 60, kept_shared: 0 });
     assert_eq!(std::fs::read_dir(&log_dir).unwrap().count(), 0);
     assert!(get_from(&store, "/dead", "x").is_none());
 }
