@@ -1,0 +1,299 @@
+//! The real go command against the daemon through the client. The tests take
+//! turns, so their caches never add up in /tmp.
+
+mod support;
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
+
+use support::{BINARY, Daemon, Scratch, command_line, daemon_flags, scratch_root};
+
+/// The warning a client prints once when it builds without the daemon.
+const DEGRADED: &str = "without the daemon's cache";
+
+const MODULE: [(&str, &str); 3] = [
+    ("go.mod", "module scratch\n\ngo 1.24\n"),
+    (
+        "main.go",
+        "package main\n\nimport (\n\t\"fmt\"\n\n\t\"scratch/lib\"\n)\n\nfunc main() {\n\tfmt.Println(lib.Render(\"example\"))\n}\n",
+    ),
+    (
+        "lib/lib.go",
+        "package lib\n\nimport (\n\t\"encoding/json\"\n\t\"net/url\"\n)\n\nfunc Render(host string) (string, error) {\n\tdata, err := json.Marshal(url.URL{Scheme: \"http\", Host: host})\n\treturn string(data), err\n}\n",
+    ),
+];
+
+struct Fixture {
+    module: PathBuf,
+    /// The module built with the default cache.
+    reference: Vec<u8>,
+}
+
+/// The module is a few small files, which stay under /tmp after the run.
+fn fixture() -> &'static Fixture {
+    static FIXTURE: OnceLock<Fixture> = OnceLock::new();
+    FIXTURE.get_or_init(|| {
+        let root = scratch_root().join("module");
+        // The go command does not index a file modified within the last two
+        // seconds, so a fresh one makes a later build ask for keys the first
+        // build never put.
+        let old = SystemTime::now() - Duration::from_secs(60);
+        for (name, text) in MODULE {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        }
+        let scratch = Scratch::new();
+        let out = go_build(&root, &scratch.path("reference"), &scratch.path("default-cache"), "");
+        assert!(out.status.success(), "{out:?}");
+        let reference = std::fs::read(scratch.path("reference")).unwrap();
+        Fixture { module: root, reference }
+    })
+}
+
+fn go_build(module: &PathBuf, binary: &str, cache: &str, program: &str) -> Output {
+    Command::new("go")
+        .args(["build", "-o", binary, "."])
+        .current_dir(module)
+        .env("PWD", module)
+        .envs([("GOCACHE", cache), ("GOCACHEPROG", program), ("GOFLAGS", ""), ("GOPROXY", "off")])
+        .output()
+        .unwrap()
+}
+
+/// Builds the module through a client and returns what the go command printed.
+fn build(client: &str, scratch: &Scratch, binary: &str, extra: &str) -> (bool, String) {
+    let program = format!(
+        "{client} client --socket {} --fallback-dir {} --rpc-timeout 30s {extra}",
+        scratch.socket(),
+        scratch.path("fallback")
+    );
+    let out = go_build(&fixture().module, &scratch.path(binary), &scratch.path("gocache"), &program);
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.success(), text)
+}
+
+fn assert_reference(scratch: &Scratch, binary: &str) {
+    let built = std::fs::read(scratch.path(binary)).unwrap();
+    assert!(built == fixture().reference, "{binary} differs from the default-cache build");
+}
+
+fn must_build(client: &str, scratch: &Scratch, binary: &str) -> String {
+    let (ok, out) = build(client, scratch, binary, "");
+    assert!(ok, "go build: {out}");
+    assert_reference(scratch, binary);
+    out
+}
+
+fn take_turn() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    let turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    fixture();
+    turn
+}
+
+#[test]
+fn the_second_build_is_served_from_the_cache() {
+    let _turn = take_turn();
+    let scratch = Scratch::new();
+    let running = Daemon::start(&scratch, &[]);
+    assert_eq!(must_build(BINARY, &scratch, "first"), "");
+    let before = [running.counter("gets"), running.counter("hits_ram"), running.counter("misses")];
+    assert_eq!(must_build(BINARY, &scratch, "second"), "");
+    let [gets, hits, misses] = ["gets", "hits_ram", "misses"].map(|name| running.counter(name));
+    let (gets, hits, misses) = (gets - before[0], hits - before[1], misses - before[2]);
+
+    // The relink may look up the linker's output under keys nothing is ever
+    // put under; no package is a miss.
+    assert!(gets > 0 && misses <= 2 && hits == gets - misses);
+    // The client reported its round trips, which the daemon could read.
+    let stats = running.stats();
+    let rtt = format!("{:?}", stats.field("client_rtt_get").unwrap());
+    assert!(rtt.chars().any(|c| ('1'..='9').contains(&c)) && stats.float("client_cpu_seconds").unwrap() > 0.0);
+    assert_eq!(running.counter("clients_live"), 0);
+    running.shutdown();
+}
+
+// The build pins far more than the soft cap until the go command ends.
+#[test]
+fn a_soft_cap_below_the_working_set_spills_nothing() {
+    let _turn = take_turn();
+    const SOFT_CAP: i64 = 1 << 20;
+    let scratch = Scratch::new();
+    let daemon = Daemon::start(&scratch, &[("ram-max", "1MB"), ("ram-hard-max", "150MB")]);
+
+    must_build(BINARY, &scratch, "cold");
+    must_build(BINARY, &scratch, "warm");
+
+    // The trim after the last close runs behind its reply.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while daemon.counter("ram_bytes") > SOFT_CAP {
+        assert!(Instant::now() < deadline, "not trimmed: {}", daemon.log());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (spilled, peak) = (daemon.counter("spill_bytes"), daemon.counter("ram_hard_peak_bytes"));
+    assert!(spilled == 0 && peak > SOFT_CAP && peak <= 150 << 20);
+    assert!(daemon.stats().float("ram_over_soft_seconds").unwrap() > 0.0);
+    daemon.shutdown();
+}
+
+#[test]
+fn without_a_daemon_the_build_uses_the_fallback_directory() {
+    let _turn = take_turn();
+    let scratch = Scratch::new();
+
+    let out = must_build(BINARY, &scratch, "binary");
+
+    assert_eq!(out.matches(DEGRADED).count(), 1, "{out}");
+    assert!(std::fs::read_dir(scratch.path("fallback")).unwrap().count() > 0);
+}
+
+#[test]
+fn a_build_survives_the_daemon_being_killed() {
+    let _turn = take_turn();
+    let scratch = Scratch::new();
+    let mut daemon = Daemon::start(&scratch, &[("inject-delay", "20ms")]);
+
+    std::thread::scope(|scope| {
+        let building = scope.spawn(|| build(BINARY, &scratch, "binary", ""));
+        while daemon.counter("puts") < 20 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        daemon.kill();
+
+        let (ok, out) = building.join().unwrap();
+
+        assert!(ok && out.matches(DEGRADED).count() == 1, "{out}");
+    });
+    assert_reference(&scratch, "binary");
+}
+
+#[test]
+fn a_build_survives_a_daemon_slower_than_the_timeout() {
+    let _turn = take_turn();
+    let scratch = Scratch::new();
+    let daemon = Daemon::start(&scratch, &[("inject-delay", "500ms")]);
+
+    let (ok, out) = build(BINARY, &scratch, "binary", "--rpc-timeout 50ms");
+
+    assert!(ok && out.matches(DEGRADED).count() == 1 && out.contains("no reply within 50ms"), "{out}");
+    assert_reference(&scratch, "binary");
+    daemon.shutdown();
+}
+
+#[test]
+fn the_requests_of_one_build_overlap() {
+    let _turn = take_turn();
+    let scratch = Scratch::new();
+    let delay = Duration::from_millis(100);
+    let daemon = Daemon::start(&scratch, &[("inject-delay", "100ms")]);
+    must_build(BINARY, &scratch, "cold");
+    let before = daemon.counter("gets");
+
+    let start = Instant::now();
+    must_build(BINARY, &scratch, "warm");
+
+    let (warm, gets) = (start.elapsed(), daemon.counter("gets") - before);
+    println!("warm build: {warm:?} with {delay:?} per request over {gets} gets");
+    assert!(warm < delay * gets as u32 / 2);
+    daemon.shutdown();
+}
+
+#[test]
+fn eight_parallel_builds_share_one_daemon() {
+    let _turn = take_turn();
+    let scratch = Scratch::new();
+    let daemon = Daemon::start(&scratch, &[]);
+
+    std::thread::scope(|scope| {
+        for i in 0..8 {
+            let scratch = &scratch;
+            scope.spawn(move || assert_eq!(must_build(BINARY, scratch, &format!("b{i}")), ""));
+        }
+    });
+
+    assert_eq!((daemon.counter("clients_live"), daemon.counter("clients_total") >= 8), (0, true));
+    daemon.shutdown();
+}
+
+// A failed put breaks the build, which is why the client answers a daemon's
+// failure with its fallback and never with an error.
+#[test]
+fn the_go_command_tolerates_a_get_error_and_not_a_put_error() {
+    let _turn = take_turn();
+    for (flag, fails) in [("--inject-get-err", false), ("--inject-put-err", true)] {
+        let scratch = Scratch::new();
+        let daemon = Daemon::start(&scratch, &[]);
+
+        let (ok, out) = build(BINARY, &scratch, "binary", flag);
+
+        assert_eq!((ok, out.contains("injected put error")), (!fails, fails), "{out}");
+        daemon.shutdown();
+    }
+}
+
+#[test]
+fn a_flush_on_shutdown_starts_the_next_daemon_warm() {
+    let _turn = take_turn();
+    let scratch = Scratch::new();
+    let first = Daemon::start(&scratch, &[("flush-on-shutdown", "true")]);
+    must_build(BINARY, &scratch, "cold");
+    first.shutdown();
+    let second = Daemon::start(&scratch, &[]);
+
+    must_build(BINARY, &scratch, "warm");
+
+    assert!(second.counter("gets") > 0 && second.counter("misses") <= 2);
+    second.shutdown();
+}
+
+fn exit_and_stderr(binary: &str, args: &[String]) -> (i32, String) {
+    let out = Command::new(binary).args(args).output().unwrap();
+    (out.status.code().unwrap(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+fn a_missing_flag_exits_two_and_names_it() {
+    let scratch = Scratch::new();
+    let client = vec![("socket", scratch.socket()), ("fallback-dir", scratch.path("f")), ("rpc-timeout", "1s".into())];
+    for (subcommand, flags) in [("daemon", daemon_flags(&scratch)), ("client", client)] {
+        for missing in 0..flags.len() {
+            let mut given = flags.clone();
+            let (name, _) = given.remove(missing);
+
+            let result = exit_and_stderr(BINARY, &command_line(subcommand, &given));
+
+            assert_eq!(result, (2, format!("go-cache-daemon: --{name} is required\n")));
+        }
+    }
+}
+
+#[test]
+fn a_wrong_command_line_is_refused_with_its_exit_code() {
+    let scratch = Scratch::new();
+    let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    let full = command_line("daemon", &daemon_flags(&scratch));
+    let with = |extra: &str| full.iter().cloned().chain(words(extra)).collect::<Vec<_>>();
+    for (exit, args) in [
+        (1, with("--ram-max=0")),
+        (1, with("--ram-hard-max=100MB")),
+        (1, with("--watch-worktrees=0s")),
+        (1, with("--watch-worktrees=often")),
+        (1, with("--admit=all_of:any:hits:1")),
+        (1, with("--admit=sometimes")),
+        (1, with("--hint-mode=keep --disk-max=2TB")),
+        (1, with("--evict=lru")),
+        (1, with("--stats-interval=0s")),
+        (1, with("--flush-on-shutdown false")),
+        (2, words("stats")),
+        (1, words("purge")),
+        (1, words("client --socket s --fallback-dir f --rpc-timeout -1s")),
+    ] {
+        let (code, out) = exit_and_stderr(BINARY, &args);
+
+        assert_eq!(code, exit, "{args:?}: {out}");
+    }
+}

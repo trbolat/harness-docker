@@ -1,0 +1,14 @@
+[package]
+name = "go-cache-daemon"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standard library only: a crate needs the owner's consent.
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+# A panic ends the daemon instead of leaving a poisoned store behind.
+panic = "abort"

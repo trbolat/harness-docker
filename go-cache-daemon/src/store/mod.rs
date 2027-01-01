@@ -1,0 +1,130 @@
+//! The daemon's two-tier content-addressed cache: output files in RAM and on
+//! disk, and the index of the actions that produced them.
+
+mod evict;
+mod flush;
+mod get;
+mod hint;
+mod lease;
+mod plainfile;
+mod put;
+mod queue;
+mod remove;
+mod restore;
+mod snapshot;
+mod softcap;
+mod state;
+mod tier;
+mod types;
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
+
+pub use get::Hit;
+pub use hint::HintResult;
+pub use lease::Lease;
+pub use snapshot::{Counters, Snapshot};
+pub use types::{ActionId, HintMode, OutputId};
+
+use crate::policy::Admission;
+use state::{Locked, State};
+use tier::Tier;
+
+pub struct Config {
+    pub ram_dir: PathBuf,
+    pub disk_dir: PathBuf,
+    /// The soft cap of the RAM tier: what it holds once no pin asks for more.
+    pub ram_max: i64,
+    /// What pinned files may fill the tier to before a body goes to disk
+    /// instead.
+    pub ram_hard_max: i64,
+    pub disk_max: i64,
+    pub admission: Admission,
+    pub hint_mode: HintMode,
+    pub promote_on_disk_hit: bool,
+    /// For tests only: makes every write-back slow.
+    pub inject_write_back_delay: Duration,
+}
+
+/// Safe for concurrent use. Its mutex guards the index, renames, unlinks and
+/// metadata writes; bodies are copied outside it.
+pub struct Store {
+    ram: Tier,
+    disk: Tier,
+    ram_max: i64,
+    ram_hard_max: i64,
+    disk_max: i64,
+    admission: Admission,
+    hint_mode: HintMode,
+    promote_on_disk_hit: bool,
+    inject_write_back_delay: Duration,
+
+    state: Mutex<State>,
+    write_back_done: Condvar,
+    promotion_done: Condvar,
+}
+
+impl Store {
+    /// Empties the RAM tier and rebuilds the index of the disk tier.
+    pub fn open(config: Config) -> io::Result<Store> {
+        let store = Store {
+            ram: Tier::new(config.ram_dir),
+            disk: Tier::new(config.disk_dir),
+            ram_max: config.ram_max,
+            ram_hard_max: config.ram_hard_max,
+            disk_max: config.disk_max,
+            admission: config.admission,
+            hint_mode: config.hint_mode,
+            promote_on_disk_hit: config.promote_on_disk_hit,
+            inject_write_back_delay: config.inject_write_back_delay,
+            state: Mutex::new(State::new(config.ram_max)),
+            write_back_done: Condvar::new(),
+            promotion_done: Condvar::new(),
+        };
+        store.prepare_directories()?;
+        store.lock().restore()?;
+        Ok(store)
+    }
+
+    fn prepare_directories(&self) -> io::Result<()> {
+        for scratch in [self.ram.body_dir(), self.ram.tmp_dir(), self.disk.tmp_dir()] {
+            match std::fs::remove_dir_all(&scratch) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        for dir in
+            [self.ram.body_dir(), self.ram.tmp_dir(), self.disk.body_dir(), self.disk.meta_dir(), self.disk.tmp_dir()]
+        {
+            std::fs::create_dir_all(dir)?;
+        }
+        Ok(())
+    }
+
+    /// Where clients write the bodies they put.
+    pub fn ram_tmp_dir(&self) -> PathBuf {
+        self.ram.tmp_dir()
+    }
+
+    fn lock(&self) -> Locked<'_> {
+        Locked::new(self, &self.state)
+    }
+
+    fn ram_path(&self, id: OutputId) -> PathBuf {
+        self.ram.body_path(id)
+    }
+
+    fn disk_path(&self, id: OutputId) -> PathBuf {
+        self.disk.body_path(id)
+    }
+
+    fn meta_path(&self, action: ActionId) -> PathBuf {
+        self.disk.meta_path(action)
+    }
+}
+
+fn path_text(path: &Path) -> io::Result<String> {
+    path.to_str().map(str::to_owned).ok_or_else(|| io::Error::other(format!("{path:?} is not UTF-8")))
+}

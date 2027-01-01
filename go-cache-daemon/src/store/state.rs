@@ -1,0 +1,207 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
+use std::sync::{Condvar, Mutex, MutexGuard};
+
+use super::queue::{Queue, Rank};
+use super::softcap::SoftCapExcess;
+use super::types::{IdMap, IdSet};
+use super::{ActionId, Counters, OutputId, Store};
+
+/// One action: what the go command asks for by key.
+pub(super) struct Entry {
+    /// Tells this entry from a later one of the same action, for a request
+    /// that released the mutex meanwhile.
+    pub serial: u64,
+    pub output: OutputId,
+    pub put_time: i64,
+    pub hits: i64,
+    pub worktrees: BTreeSet<String>,
+    pub demoted: bool,
+    /// The action's metadata is on disk.
+    pub recorded: bool,
+}
+
+/// One body, shared by every action that produced the same bytes.
+#[derive(Default)]
+pub(super) struct Output {
+    pub size: i64,
+    pub entries: IdSet<ActionId>,
+    pub in_ram: bool,
+    pub on_disk: bool,
+    pub disk_size: i64,
+    /// The open connections that were handed this output; the go command may
+    /// read its file until the connection ends.
+    pub pins: u32,
+    pub last_use: u64,
+    pub writing_back: bool,
+    /// One request is copying the disk file into RAM.
+    pub promoting: bool,
+    pub ram_rank: Option<Rank>,
+    pub disk_rank: Option<Rank>,
+}
+
+impl Output {
+    pub fn evictable(&self) -> bool {
+        self.pins == 0 && !self.writing_back
+    }
+}
+
+pub(super) struct State {
+    pub entries: IdMap<ActionId, Entry>,
+    pub outputs: IdMap<OutputId, Output>,
+    pub ram_queue: Queue,
+    pub disk_queue: Queue,
+    pub uses: u64,
+    pub serials: u64,
+    pub ram_bytes: i64,
+    pub ram_reserved: i64,
+    pub disk_bytes: i64,
+    pub pinned_bytes: i64,
+    pub over_soft: SoftCapExcess,
+    pub write_backs: u32,
+    pub forgotten: HashSet<String>,
+    pub dropped_by_hint: HashMap<ActionId, i64>,
+    pub counters: Counters,
+}
+
+impl State {
+    pub fn new(ram_soft_cap: i64) -> State {
+        State {
+            entries: IdMap::default(),
+            outputs: IdMap::default(),
+            ram_queue: Queue::default(),
+            disk_queue: Queue::default(),
+            uses: 0,
+            serials: 0,
+            ram_bytes: 0,
+            ram_reserved: 0,
+            disk_bytes: 0,
+            pinned_bytes: 0,
+            over_soft: SoftCapExcess::new(ram_soft_cap),
+            write_backs: 0,
+            forgotten: HashSet::new(),
+            dropped_by_hint: HashMap::new(),
+            counters: Counters::default(),
+        }
+    }
+
+    /// For an output the caller knows to be held: pinned, being written back or
+    /// looked up since the mutex was taken.
+    pub fn output(&mut self, id: OutputId) -> &mut Output {
+        self.outputs.get_mut(&id).expect("a held output stays indexed")
+    }
+
+    pub fn is_indexed(&self, action: ActionId, serial: u64) -> bool {
+        self.entries.get(&action).is_some_and(|entry| entry.serial == serial)
+    }
+
+    pub fn actions_of(&self, id: OutputId) -> Vec<ActionId> {
+        self.outputs.get(&id).map(|output| output.entries.iter().copied().collect()).unwrap_or_default()
+    }
+
+    /// No live use of the output is left.
+    pub fn is_demoted(&self, id: OutputId) -> bool {
+        self.outputs.get(&id).is_some_and(|output| {
+            !output.entries.is_empty() && output.entries.iter().all(|action| self.entries[action].demoted)
+        })
+    }
+
+    pub fn touch(&mut self, id: OutputId) {
+        self.uses += 1;
+        if let Some(output) = self.outputs.get_mut(&id) {
+            output.last_use = self.uses;
+        }
+    }
+
+    /// The one place that decides what each tier may evict.
+    pub fn requeue(&mut self, id: OutputId) {
+        let demoted = self.is_demoted(id);
+        let Some(output) = self.outputs.get_mut(&id) else { return };
+        let rank = Rank { demoted, last_use: output.last_use };
+        let in_ram = output.in_ram && output.size > 0 && output.evictable();
+        self.ram_queue.place(id, &mut output.ram_rank, in_ram.then_some(rank));
+        // An empty body frees nothing, and evicting the one empty output would
+        // drop every entry that shares it.
+        let on_disk = output.on_disk && output.disk_size > 0 && output.evictable();
+        self.disk_queue.place(id, &mut output.disk_rank, on_disk.then_some(rank));
+    }
+
+    pub fn set_in_ram(&mut self, id: OutputId, in_ram: bool) {
+        let output = self.output(id);
+        if output.in_ram == in_ram {
+            return;
+        }
+        output.in_ram = in_ram;
+        let delta = if in_ram { output.size } else { -output.size };
+        let pinned = output.pins > 0;
+        self.ram_bytes += delta;
+        self.counters.ram_peak_bytes = self.counters.ram_peak_bytes.max(self.ram_bytes);
+        let ram_bytes = self.ram_bytes;
+        self.over_soft.observe(ram_bytes);
+        if pinned {
+            self.add_pinned(delta);
+        }
+    }
+
+    pub fn add_pinned(&mut self, delta: i64) {
+        self.pinned_bytes += delta;
+        self.counters.pinned_bytes_peak = self.counters.pinned_bytes_peak.max(self.pinned_bytes);
+    }
+
+    /// `disk_size` is None when the disk tier no longer holds the body.
+    pub fn set_on_disk(&mut self, id: OutputId, disk_size: Option<i64>) {
+        let output = self.output(id);
+        let size = disk_size.unwrap_or(0);
+        let delta = size - output.disk_size;
+        output.on_disk = disk_size.is_some();
+        output.disk_size = size;
+        self.disk_bytes += delta;
+        self.counters.disk_peak_bytes = self.counters.disk_peak_bytes.max(self.disk_bytes);
+    }
+
+    pub fn count_disk_write(&mut self, bytes: i64) {
+        self.counters.disk_bytes_written += bytes;
+        self.counters.disk_files_written += 1;
+    }
+}
+
+/// The locked state of a store. Work that copies a body releases the mutex for
+/// the copy and takes it again.
+pub(super) struct Locked<'a> {
+    pub store: &'a Store,
+    mutex: &'a Mutex<State>,
+    /// None only while `unlocked` or `wait` runs.
+    guard: Option<MutexGuard<'a, State>>,
+}
+
+impl<'a> Locked<'a> {
+    pub fn new(store: &'a Store, mutex: &'a Mutex<State>) -> Self {
+        Locked { store, mutex, guard: Some(mutex.lock().unwrap()) }
+    }
+
+    pub fn unlocked<R>(&mut self, work: impl FnOnce() -> R) -> R {
+        self.guard = None;
+        let result = work();
+        self.guard = Some(self.mutex.lock().unwrap());
+        result
+    }
+
+    pub fn wait(&mut self, condition: &Condvar) {
+        let guard = self.guard.take().expect("the state is locked");
+        self.guard = Some(condition.wait(guard).unwrap());
+    }
+}
+
+impl Deref for Locked<'_> {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        self.guard.as_ref().expect("the state is locked")
+    }
+}
+
+impl DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut State {
+        self.guard.as_mut().expect("the state is locked")
+    }
+}

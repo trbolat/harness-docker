@@ -58,7 +58,7 @@ vscode-wrapper: ## Print path to the VS Code wrapper binary
 
 .PHONY: test test-verbose lint
 
-test: ## Run host-side integration tests
+test: ## Run host tests, Go packages and Go cache daemon tests (Linux)
 	@echo "Running tests (branch: $(GIT_BRANCH), $(GIT_SHA))..."
 	@set -e; snapshot() { \
 	  if [[ -f config/.current-generation ]]; then cksum < config/.current-generation; else printf 'missing\n'; fi; \
@@ -71,12 +71,14 @@ test: ## Run host-side integration tests
 	done; \
 	(cd docker-filter-proxy && go test ./...); \
 	(cd beeper && go test ./...); \
-	(cd mcpbridge && go test ./...)
+	(cd mcpbridge && go test ./...); \
+	if [[ "$$(uname -s)" == Linux ]]; then (cd go-cache-daemon && cargo test --locked); \
+	else echo 'SKIP: the go-cache-daemon tests need Linux (/proc); run make test in the container'; fi
 
 test-verbose: ## Run tests with bash -x tracing
 	@. test/launcher-env.sh; shopt -s nullglob; tests=(test/test-*.sh); for test_file in "$${tests[@]}"; do /bin/bash -x "$$test_file" || { echo "FAILED: $$test_file" >&2; exit 1; }; done
 
-lint: ## Run shell syntax checks and shellcheck when available
+lint: ## Run shell syntax checks, shellcheck and the Go cache daemon lint
 	@set -e; files=(); while IFS= read -r -d '' file; do files+=("$$file"); done < <(find bin -type f ! -name '.*' -print0; find scripts -maxdepth 1 -type f -name '*.sh' -print0); \
 	if (($${#files[@]})); then \
 		bash -n "$${files[@]}"; \
@@ -84,6 +86,7 @@ lint: ## Run shell syntax checks and shellcheck when available
 		LC_ALL=C awk -f scripts/check-case-letter-ranges.awk "$${files[@]}"; \
 		if command -v shellcheck >/dev/null 2>&1; then shellcheck "$${files[@]}"; fi; \
 	fi
+	@cd go-cache-daemon && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings
 
 ##@ Docker image
 

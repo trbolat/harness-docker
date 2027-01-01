@@ -1,0 +1,243 @@
+//! The GOCACHEPROG program: it translates between the go command and the
+//! daemon, and keeps the build going without one.
+
+mod protocol;
+mod spool;
+mod unanswered;
+
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::metrics::Histogram;
+use crate::wire::{ClientReport, Conn, Hello, Op, Reply, Request, Response};
+use crate::{os, store::OutputId};
+use protocol::{Command, Reader};
+use spool::Spool;
+use unanswered::Unanswered;
+
+pub struct Config {
+    pub socket: PathBuf,
+    pub fallback_dir: PathBuf,
+    /// How long a reply of the daemon may take before the client builds on
+    /// without it.
+    pub rpc_timeout: Duration,
+    // Test only: answer the go command with an error.
+    pub inject_get_err: bool,
+    pub inject_put_err: bool,
+}
+
+struct Client {
+    config: Config,
+    daemon: Conn,
+    /// Where the daemon wants bodies; None without a daemon.
+    tmp_dir: Option<PathBuf>,
+    /// The requests of the go command not yet answered.
+    unanswered: Unanswered,
+    warned: AtomicBool,
+    report: Mutex<ClientReport>,
+}
+
+type Histograms = fn(&mut ClientReport) -> &mut Histogram;
+
+/// Serves the go command on input and stdout until it says close or closes the
+/// stream.
+pub fn run(config: Config, input: impl BufRead) -> Result<(), String> {
+    respond(protocol::Response { known_commands: true, ..Default::default() });
+    let client = Arc::new(Client::connect(config)?);
+    let mut reader = Reader::new(input);
+    loop {
+        // go list ends the stream without a close.
+        let Some(request) = reader.next()? else {
+            client.finish();
+            return Ok(());
+        };
+        match request.command {
+            Command::Get => client.clone().get(request.id, request.action_id),
+            Command::Put => client.clone().put(&mut reader, request)?,
+            Command::Close => {
+                client.finish();
+                respond(protocol::Response { id: request.id, ..Default::default() });
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// One write per message, so the go command never reads half of one.
+fn respond(response: protocol::Response) {
+    let mut output = io::stdout().lock();
+    if let Err(error) = output.write_all(response.encode().as_bytes()).and_then(|()| output.flush()) {
+        eprintln!("go-cache-daemon: write to the go command: {error}");
+    }
+}
+
+/// The closest directory from cwd upwards holding .git, else cwd.
+fn worktree_of(cwd: &Path) -> &Path {
+    cwd.ancestors().find(|dir| dir.join(".git").symlink_metadata().is_ok()).unwrap_or(cwd)
+}
+
+impl Client {
+    /// Fails only on a broken setup; an unreachable daemon is not an error.
+    fn connect(config: Config) -> Result<Client, String> {
+        let cwd = os::working_dir().map_err(|e| format!("working directory: {e}"))?;
+        let text = |path: &Path| path.to_str().map(str::to_owned).ok_or_else(|| format!("{path:?} is not UTF-8"));
+        let hello = Hello {
+            pid: i64::from(std::process::id()),
+            cwd: text(&cwd)?,
+            worktree: text(worktree_of(&cwd))?,
+            session: std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
+        };
+        let greeted = Conn::dial(&config.socket, Some(config.rpc_timeout))
+            .map_err(|e| format!("dial {}: {e}", config.socket.display()))
+            .and_then(|daemon| {
+                let response = daemon.ask(Request { op: Op::Hello, hello: Some(hello), ..Default::default() })?;
+                Ok((daemon, response.tmp_dir))
+            });
+        let (daemon, tmp_dir, warned) = match greeted {
+            Ok((daemon, tmp_dir)) => (daemon, Some(PathBuf::from(tmp_dir)), false),
+            Err(cause) => {
+                warn_of(&cause);
+                (Conn::unreachable(cause), None, true)
+            }
+        };
+        Ok(Client {
+            config,
+            daemon,
+            tmp_dir,
+            unanswered: Unanswered::default(),
+            warned: AtomicBool::new(warned),
+            report: Mutex::default(),
+        })
+    }
+
+    fn warn(&self, cause: &str) {
+        if !self.warned.swap(true, Ordering::Relaxed) {
+            warn_of(cause);
+        }
+    }
+
+    /// Calls the daemon and measures the round trip of an answered request.
+    fn call(self: &Arc<Self>, histogram: Histograms, request: Request, done: impl FnOnce(Reply) + Send + 'static) {
+        let client = self.clone();
+        let start = Instant::now();
+        self.daemon.call(request, move |reply| {
+            match &reply {
+                Ok(_) => histogram(&mut client.report.lock().unwrap()).observe(start.elapsed()),
+                Err(cause) => client.warn(cause),
+            }
+            done(reply);
+        });
+    }
+
+    fn get(self: Arc<Self>, id: i64, action_id: Vec<u8>) {
+        if self.config.inject_get_err {
+            return respond(protocol::Response { id, err: "injected get error".into(), ..Default::default() });
+        }
+        self.unanswered.begin();
+        let client = self.clone();
+        let request = Request { op: Op::Get, action_id, ..Default::default() };
+        self.call(
+            |report| &mut report.rtt_get,
+            request,
+            move |reply| {
+                respond(match reply {
+                    Ok(response) if !response.miss => hit(id, response),
+                    _ => protocol::Response { id, miss: true, ..Default::default() },
+                });
+                client.unanswered.end();
+            },
+        );
+    }
+
+    /// Reads the body before the next request can be read; the daemon stores it
+    /// while later requests are served.
+    fn put(self: Arc<Self>, reader: &mut Reader<impl BufRead>, request: protocol::Request) -> Result<(), String> {
+        let in_fallback = self.daemon.failure().is_some();
+        let tmp_dir = self.tmp_dir.clone().filter(|_| !in_fallback);
+        let mut body = Spool::new(self.config.fallback_dir.clone(), tmp_dir);
+        if request.body_size > 0 {
+            reader.copy_body(&mut body, request.body_size)?;
+        }
+        self.unanswered.begin();
+        self.store(request, body);
+        Ok(())
+    }
+
+    fn store(self: Arc<Self>, request: protocol::Request, body: Spool) {
+        if self.config.inject_put_err {
+            return self.answer_put(request.id, Err("injected put error".into()));
+        }
+        if let Some(error) = body.error() {
+            return self.answer_put(request.id, Err(error));
+        }
+        if body.in_fallback() {
+            return self.publish(request, body);
+        }
+        let tmp_path = match body.path_text() {
+            Ok(path) => path,
+            Err(error) => return self.answer_put(request.id, Err(error)),
+        };
+        let put = Request {
+            op: Op::Put,
+            action_id: request.action_id.clone(),
+            output_id: request.output_id.clone(),
+            size: request.body_size,
+            tmp_path,
+            ..Default::default()
+        };
+        let client = self.clone();
+        self.call(
+            |report| &mut report.rtt_put,
+            put,
+            move |reply| match reply {
+                Ok(response) => client.answer_put(request.id, Ok(response.disk_path)),
+                Err(_) => client.publish(request, body),
+            },
+        );
+    }
+
+    fn publish(&self, request: protocol::Request, body: Spool) {
+        let published = OutputId::from_bytes(&request.output_id).and_then(|output| body.publish(&output.to_string()));
+        self.answer_put(request.id, published);
+    }
+
+    fn answer_put(&self, id: i64, stored: Result<String, String>) {
+        respond(match stored {
+            Ok(disk_path) => protocol::Response { id, disk_path, ..Default::default() },
+            Err(err) => protocol::Response { id, err, ..Default::default() },
+        });
+        self.unanswered.end();
+    }
+
+    /// Waits for the answers still owed and reports to the daemon.
+    fn finish(&self) {
+        self.unanswered.wait();
+        let mut report = self.report.lock().unwrap().clone();
+        match os::own_cpu_seconds() {
+            Ok(cpu_seconds) => report.cpu_seconds = cpu_seconds,
+            Err(error) => eprintln!("go-cache-daemon: getrusage: {error}"),
+        }
+        let close = Request { op: Op::Close, report: Some(report), ..Default::default() };
+        if let Err(cause) = self.daemon.ask(close) {
+            self.warn(&cause);
+        }
+    }
+}
+
+fn warn_of(cause: &str) {
+    eprintln!("go-cache-daemon: building without the daemon's cache after an error: {cause}");
+}
+
+fn hit(id: i64, response: Response) -> protocol::Response {
+    protocol::Response {
+        id,
+        output_id: response.output_id,
+        size: response.size,
+        time: response.time,
+        disk_path: response.disk_path,
+        ..Default::default()
+    }
+}

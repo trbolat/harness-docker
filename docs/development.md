@@ -16,14 +16,16 @@ make lint
 make test
 ```
 
-`make lint` checks shell sources and rejects `case` statements inside command
-substitutions in `bin/` and `scripts/`. The latter is a lexical guard for older
-shell parsers, not a complete shell grammar check; quotes and comments can
-affect its parenthesis count. `make test` runs parameterized host suites for
+`make lint` checks shell sources, rejects `case` statements inside command
+substitutions in `bin/` and `scripts/`, and runs `cargo fmt --check` and
+`cargo clippy` on the Go cache daemon crate. The case check is a lexical guard
+for older shell parsers, not a complete shell grammar check; quotes and comments
+can affect its parenthesis count. `make test` runs parameterized host suites for
 launching, controller commands, configuration, image/Compose behavior,
-generations, updates, proxy security, and both Go packages. The live smoke check
-reports a skip when no generation is running; that is expected in an otherwise
-green host-only run. Tests that exercise launchers or controller state use a
+generations, updates, proxy security, the Go packages, and the Go cache daemon
+crate; the crate tests need Linux and are skipped with a message elsewhere
+because they rely on `/proc`. The live smoke check reports a skip when no
+generation is running; that is expected in an otherwise green host-only run. Tests that exercise launchers or controller state use a
 private checkout copy containing only code and public examples. They never
 replace the live pointer, generation heartbeats, local Compose override, or
 notifier configuration. The `make test` target checks the live pointer checksum

@@ -1,0 +1,104 @@
+//! What the crate needs from the system beyond the standard library, declared
+//! against the C library the standard library already links.
+
+use std::ffi::{c_int, c_void};
+use std::io;
+use std::os::fd::IntoRawFd;
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicI32, Ordering};
+
+const SIGINT: c_int = 2;
+const SIGTERM: c_int = 15;
+const SIG_ERR: usize = usize::MAX;
+const RUSAGE_SELF: c_int = 0;
+
+#[repr(C)]
+struct Timeval {
+    seconds: i64,
+    micros: i64,
+}
+
+/// `struct rusage` of 64-bit Linux.
+#[repr(C)]
+struct Rusage {
+    user: Timeval,
+    system: Timeval,
+    rest: [i64; 14],
+}
+
+unsafe extern "C" {
+    fn signal(signum: c_int, handler: usize) -> usize;
+    fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
+    fn getrusage(who: c_int, usage: *mut Rusage) -> c_int;
+}
+
+static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn on_termination(_: c_int) {
+    // write is async-signal-safe; a full pipe already says what this byte would.
+    unsafe { write(SIGNAL_PIPE.load(Ordering::Relaxed), b"s".as_ptr().cast(), 1) };
+}
+
+/// Returns a stream that becomes readable on SIGTERM or SIGINT. From now on
+/// neither ends the process by itself.
+pub fn catch_termination() -> io::Result<UnixStream> {
+    let (received, sent) = UnixStream::pair()?;
+    sent.set_nonblocking(true)?;
+    SIGNAL_PIPE.store(sent.into_raw_fd(), Ordering::Relaxed);
+    for signum in [SIGINT, SIGTERM] {
+        let handler = on_termination as extern "C" fn(c_int) as usize;
+        if unsafe { signal(signum, handler) } == SIG_ERR {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(received)
+}
+
+/// The user and system time of this process.
+pub fn own_cpu_seconds() -> io::Result<f64> {
+    let mut usage: Rusage = unsafe { std::mem::zeroed() };
+    if unsafe { getrusage(RUSAGE_SELF, &mut usage) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let micros = (usage.user.seconds + usage.system.seconds) * 1_000_000 + usage.user.micros + usage.system.micros;
+    Ok(micros as f64 / 1e6)
+}
+
+/// The working directory as Go's os.Getwd names it: $PWD when it is that
+/// directory, so symlinked checkouts keep the name.
+pub fn working_dir() -> io::Result<PathBuf> {
+    if let Some(named) = std::env::var_os("PWD").map(PathBuf::from)
+        && named.is_absolute()
+        && let (Ok(named_meta), Ok(actual)) = (std::fs::metadata(&named), std::fs::metadata("."))
+        && (named_meta.dev(), named_meta.ino()) == (actual.dev(), actual.ino())
+    {
+        return Ok(named);
+    }
+    std::env::current_dir()
+}
+
+/// Go's filepath.Abs.
+pub fn absolute(path: &str) -> io::Result<PathBuf> {
+    let path = Path::new(path);
+    if path.is_absolute() {
+        return Ok(clean(path));
+    }
+    Ok(clean(&working_dir()?.join(path)))
+}
+
+/// Go's filepath.Clean for absolute paths: lexical, symlinks are not followed.
+pub fn clean(path: &Path) -> PathBuf {
+    let mut cleaned = PathBuf::from("/");
+    for component in path.components() {
+        match component {
+            Component::Normal(name) => cleaned.push(name),
+            Component::ParentDir => {
+                cleaned.pop();
+            }
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+        }
+    }
+    cleaned
+}
