@@ -3,12 +3,14 @@
 
 mod support;
 
-use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use support::{BINARY, Daemon, Scratch, command_line, daemon_flags, scratch_root};
+use support::{BINARY, Daemon, Scratch, command_line, daemon_flags, log_events, scratch_root};
 
 /// The warning a client prints once when it builds without the daemon.
 const DEGRADED: &str = "without the daemon's cache";
@@ -67,9 +69,10 @@ fn go_build(module: &PathBuf, binary: &str, cache: &str, program: &str) -> Outpu
 /// Builds the module through a client and returns what the go command printed.
 fn build(client: &str, scratch: &Scratch, binary: &str, extra: &str) -> (bool, String) {
     let program = format!(
-        "{client} client --socket {} --fallback-dir {} --rpc-timeout 30s {extra}",
+        "{client} client --socket {} --fallback-dir {} --rpc-timeout 30s --log-dir {} {extra}",
         scratch.socket(),
-        scratch.path("fallback")
+        scratch.path("fallback"),
+        scratch.path("log")
     );
     let out = go_build(&fixture().module, &scratch.path(binary), &scratch.path("gocache"), &program);
     let text = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -149,6 +152,10 @@ fn without_a_daemon_the_build_uses_the_fallback_directory() {
 
     assert_eq!(out.matches(DEGRADED).count(), 1, "{out}");
     assert!(std::fs::read_dir(scratch.path("fallback")).unwrap().count() > 0);
+    let fallbacks = fallback_events(&scratch);
+    assert_eq!(fallbacks.len(), 1);
+    assert_eq!(fallbacks[0].string("reason").unwrap(), "daemon_gone");
+    assert_eq!(fallbacks[0].string("op").unwrap(), "hello");
 }
 
 #[test]
@@ -169,6 +176,11 @@ fn a_build_survives_the_daemon_being_killed() {
         assert!(ok && out.matches(DEGRADED).count() == 1, "{out}");
     });
     assert_reference(&scratch, "binary");
+    let fallbacks = fallback_events(&scratch);
+    assert_eq!(fallbacks.len(), 1);
+    assert_eq!(fallbacks[0].string("reason").unwrap(), "connection_lost");
+    let op = fallbacks[0].string("op").unwrap();
+    assert!(["get", "put", "close"].contains(&op.as_str()), "{op}");
 }
 
 #[test]
@@ -181,6 +193,10 @@ fn a_build_survives_a_daemon_slower_than_the_timeout() {
 
     assert!(ok && out.matches(DEGRADED).count() == 1 && out.contains("no reply within 50ms"), "{out}");
     assert_reference(&scratch, "binary");
+    let fallbacks = fallback_events(&scratch);
+    assert_eq!(fallbacks.len(), 1);
+    assert_eq!(fallbacks[0].string("reason").unwrap(), "rpc_timeout");
+    assert_eq!(fallbacks[0].string("op").unwrap(), "get");
     daemon.shutdown();
 }
 
@@ -258,7 +274,12 @@ fn exit_and_stderr(binary: &str, args: &[String]) -> (i32, String) {
 #[test]
 fn a_missing_flag_exits_two_and_names_it() {
     let scratch = Scratch::new();
-    let client = vec![("socket", scratch.socket()), ("fallback-dir", scratch.path("f")), ("rpc-timeout", "1s".into())];
+    let client = vec![
+        ("socket", scratch.socket()),
+        ("fallback-dir", scratch.path("f")),
+        ("rpc-timeout", "1s".into()),
+        ("log-dir", scratch.path("l")),
+    ];
     for (subcommand, flags) in [("daemon", daemon_flags(&scratch)), ("client", client)] {
         for missing in 0..flags.len() {
             let mut given = flags.clone();
@@ -292,10 +313,93 @@ fn a_wrong_command_line_is_refused_with_its_exit_code() {
         (1, with("--flush-on-shutdown false")),
         (2, words("stats")),
         (1, words("purge")),
-        (1, words("client --socket s --fallback-dir f --rpc-timeout -1s")),
+        (1, words("client --socket s --fallback-dir f --log-dir l --rpc-timeout -1s")),
     ] {
         let (code, out) = exit_and_stderr(BINARY, &args);
 
         assert_eq!(code, exit, "{args:?}: {out}");
     }
+}
+
+fn fallback_events(scratch: &Scratch) -> Vec<go_cache_daemon::json::Value> {
+    log_events(Path::new(&scratch.path("log")))
+        .into_iter()
+        .filter(|event| event.string("event").unwrap() == "fallback")
+        .collect()
+}
+
+// The client's RAM spool cannot hold a body, so the body goes to the fallback
+// directory and the process logs the fourth fallback reason.
+#[test]
+fn a_full_ram_directory_logs_a_ram_dir_full_fallback() {
+    let scratch = Scratch::new();
+    let listener = UnixListener::bind(scratch.socket()).unwrap();
+    let missing = scratch.path("missing-tmp");
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(stream.try_clone().unwrap());
+        let mut writer = stream;
+        let mut line = String::new();
+        lines.read_line(&mut line).unwrap();
+        let request = go_cache_daemon::json::parse(line.trim_end()).unwrap();
+        let mut response = go_cache_daemon::json::Object::new();
+        response.int("ID", request.int("ID").unwrap());
+        response.string("TmpDir", &missing);
+        writeln!(writer, "{}", response.finish()).unwrap();
+        writer.flush().unwrap();
+        line.clear();
+        lines.read_line(&mut line).unwrap();
+        let request = go_cache_daemon::json::parse(line.trim_end()).unwrap();
+        let mut response = go_cache_daemon::json::Object::new();
+        response.int("ID", request.int("ID").unwrap());
+        writeln!(writer, "{}", response.finish()).unwrap();
+        writer.flush().unwrap();
+    });
+    let mut child = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.socket(),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "5s",
+            "--log-dir",
+            &scratch.path("log"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    let output_id = [7u8; 32];
+    let id_text = go_cache_daemon::base64::encode(&output_id);
+    writeln!(
+        input,
+        "{{\"ID\":1,\"Command\":\"put\",\"ActionID\":\"{id_text}\",\"OutputID\":\"{id_text}\",\"BodySize\":5}}"
+    )
+    .unwrap();
+    writeln!(input, "\"aGVsbG8=\"").unwrap();
+    input.flush().unwrap();
+    line.clear();
+    output.read_line(&mut line).unwrap();
+    writeln!(input, "{{\"ID\":2,\"Command\":\"close\"}}").unwrap();
+    input.flush().unwrap();
+    line.clear();
+    output.read_line(&mut line).unwrap();
+    drop(input);
+    let finished = child.wait_with_output().unwrap();
+    server.join().unwrap();
+
+    assert!(finished.status.success(), "{}", String::from_utf8_lossy(&finished.stderr));
+    let fallbacks = fallback_events(&scratch);
+    assert_eq!(fallbacks.len(), 1);
+    assert_eq!(fallbacks[0].string("reason").unwrap(), "ram_dir_full");
+    assert_eq!(fallbacks[0].string("op").unwrap(), "put");
+    let stored = PathBuf::from(scratch.path("fallback")).join(go_cache_daemon::store::OutputId(output_id).to_string());
+    assert_eq!(std::fs::read(stored).unwrap(), b"hello");
 }

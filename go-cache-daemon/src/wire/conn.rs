@@ -9,7 +9,30 @@ use std::time::{Duration, Instant};
 use super::{Request, Response};
 
 /// What a call came to: the daemon's response, or why there is none.
-pub type Reply = Result<Response, String>;
+pub type Reply = Result<Response, CallError>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CallError {
+    /// The daemon answered with an error and the connection still works.
+    Refused(String),
+    /// The daemon was not there to talk to.
+    Unreachable(String),
+    /// The connection failed while the daemon was alive.
+    Lost(String),
+    /// The daemon missed the deadline, or a request write blocked past it.
+    TimedOut(String),
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CallError::Refused(message)
+            | CallError::Unreachable(message)
+            | CallError::Lost(message)
+            | CallError::TimedOut(message) => f.write_str(message),
+        }
+    }
+}
 
 type Done = Box<dyn FnOnce(Reply) + Send>;
 
@@ -41,7 +64,7 @@ struct Calls {
     last_id: i64,
     /// Ordered by ID, and so by deadline.
     pending: BTreeMap<i64, Pending>,
-    failure: Option<String>,
+    failure: Option<CallError>,
 }
 
 struct Pending {
@@ -66,7 +89,7 @@ impl Conn {
     }
 
     /// Stands for a daemon that could not be dialled: every call fails.
-    pub fn unreachable(cause: String) -> Conn {
+    pub fn unreachable(cause: CallError) -> Conn {
         let calls = Calls { failure: Some(cause), ..Calls::default() };
         Conn { shared: Shared::new(None, calls, None) }
     }
@@ -91,7 +114,12 @@ impl Conn {
             None => Err(io::ErrorKind::NotConnected.into()),
         };
         if let Err(error) = written {
-            shared.fail(format!("{LOST}: {error}"));
+            let cause = format!("{LOST}: {error}");
+            if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) {
+                shared.fail(CallError::TimedOut(cause));
+            } else {
+                shared.fail(CallError::Lost(cause));
+            }
         }
     }
 
@@ -102,11 +130,11 @@ impl Conn {
             // The receiver waits for exactly this one send.
             let _ = sender.send(reply);
         });
-        receiver.recv().map_err(|_| LOST.to_owned())?
+        receiver.recv().map_err(|_| CallError::Lost(LOST.to_owned()))?
     }
 
     /// None while the connection works.
-    pub fn failure(&self) -> Option<String> {
+    pub fn failure(&self) -> Option<CallError> {
         self.shared.calls.lock().unwrap().failure.clone()
     }
 
@@ -134,13 +162,13 @@ impl Shared {
         let cause = loop {
             line.clear();
             match lines.read_line(&mut line) {
-                Ok(0) => break LOST.to_owned(),
+                Ok(0) => break CallError::Lost(LOST.to_owned()),
                 Ok(_) => {}
-                Err(error) => break format!("{LOST}: {error}"),
+                Err(error) => break CallError::Lost(format!("{LOST}: {error}")),
             }
             match Response::decode(&line) {
                 Ok(response) => self.deliver(response),
-                Err(error) => break format!("{LOST}: {error}"),
+                Err(error) => break CallError::Lost(format!("{LOST}: {error}")),
             }
         };
         self.fail(cause);
@@ -154,11 +182,11 @@ impl Shared {
         if response.err.is_empty() {
             (pending.done)(Ok(response));
         } else {
-            (pending.done)(Err(format!("daemon: {}", response.err)));
+            (pending.done)(Err(CallError::Refused(format!("daemon: {}", response.err))));
         }
     }
 
-    fn fail(&self, cause: String) {
+    fn fail(&self, cause: CallError) {
         let pending = {
             let mut calls = self.calls.lock().unwrap();
             if calls.failure.is_some() {
@@ -188,7 +216,7 @@ impl Shared {
             match next {
                 Some(deadline) if deadline <= now => {
                     let limit = crate::duration::format(limit.as_nanos() as i64);
-                    return self.fail(format!("{LOST}: no reply within {limit}"));
+                    return self.fail(CallError::TimedOut(format!("{LOST}: no reply within {limit}")));
                 }
                 Some(deadline) => thread::sleep(deadline - now),
                 None => thread::sleep(limit),

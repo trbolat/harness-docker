@@ -4,5 +4,5 @@
 mod conn;
 mod messages;
 
-pub use conn::{Conn, Reply};
+pub use conn::{CallError, Conn, Reply};
 pub use messages::{ClientReport, Hello, Op, Request, Response};

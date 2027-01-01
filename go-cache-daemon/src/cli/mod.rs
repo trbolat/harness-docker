@@ -27,6 +27,12 @@ impl From<String> for Failure {
     }
 }
 
+impl From<crate::wire::CallError> for Failure {
+    fn from(error: crate::wire::CallError) -> Failure {
+        Failure::Failed(error.to_string())
+    }
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     let outcome = crate::os::catch_termination()
         .map_err(|e| Failure::Failed(format!("catch signals: {e}")))

@@ -1,19 +1,20 @@
 //! The GOCACHEPROG program: it translates between the go command and the
 //! daemon, and keeps the build going without one.
 
+mod fallback;
 mod protocol;
 mod spool;
 mod unanswered;
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::metrics::Histogram;
-use crate::wire::{ClientReport, Conn, Hello, Op, Reply, Request, Response};
+use crate::wire::{CallError, ClientReport, Conn, Hello, Op, Reply, Request, Response};
 use crate::{os, store::OutputId};
+use fallback::FallbackNotice;
 use protocol::{Command, Reader};
 use spool::Spool;
 use unanswered::Unanswered;
@@ -21,6 +22,7 @@ use unanswered::Unanswered;
 pub struct Config {
     pub socket: PathBuf,
     pub fallback_dir: PathBuf,
+    pub log_dir: PathBuf,
     /// How long a reply of the daemon may take before the client builds on
     /// without it.
     pub rpc_timeout: Duration,
@@ -36,7 +38,7 @@ struct Client {
     tmp_dir: Option<PathBuf>,
     /// The requests of the go command not yet answered.
     unanswered: Unanswered,
-    warned: AtomicBool,
+    notice: Arc<FallbackNotice>,
     report: Mutex<ClientReport>,
 }
 
@@ -82,6 +84,7 @@ fn worktree_of(cwd: &Path) -> &Path {
 impl Client {
     /// Fails only on a broken setup; an unreachable daemon is not an error.
     fn connect(config: Config) -> Result<Client, String> {
+        let notice = Arc::new(FallbackNotice::new(config.log_dir.clone()));
         let cwd = os::working_dir().map_err(|e| format!("working directory: {e}"))?;
         let text = |path: &Path| path.to_str().map(str::to_owned).ok_or_else(|| format!("{path:?} is not UTF-8"));
         let hello = Hello {
@@ -91,42 +94,35 @@ impl Client {
             session: std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
         };
         let greeted = Conn::dial(&config.socket, Some(config.rpc_timeout))
-            .map_err(|e| format!("dial {}: {e}", config.socket.display()))
+            .map_err(|e| CallError::Unreachable(format!("dial {}: {e}", config.socket.display())))
             .and_then(|daemon| {
-                let response = daemon.ask(Request { op: Op::Hello, hello: Some(hello), ..Default::default() })?;
+                let response = daemon
+                    .ask(Request { op: Op::Hello, hello: Some(hello), ..Default::default() })
+                    .map_err(|cause| match cause {
+                        CallError::Refused(message) => CallError::Unreachable(message),
+                        other => other,
+                    })?;
                 Ok((daemon, response.tmp_dir))
             });
-        let (daemon, tmp_dir, warned) = match greeted {
-            Ok((daemon, tmp_dir)) => (daemon, Some(PathBuf::from(tmp_dir)), false),
+        let (daemon, tmp_dir) = match greeted {
+            Ok((daemon, tmp_dir)) => (daemon, Some(PathBuf::from(tmp_dir))),
             Err(cause) => {
-                warn_of(&cause);
-                (Conn::unreachable(cause), None, true)
+                notice.tell(&Op::Hello, &cause);
+                (Conn::unreachable(cause), None)
             }
         };
-        Ok(Client {
-            config,
-            daemon,
-            tmp_dir,
-            unanswered: Unanswered::default(),
-            warned: AtomicBool::new(warned),
-            report: Mutex::default(),
-        })
-    }
-
-    fn warn(&self, cause: &str) {
-        if !self.warned.swap(true, Ordering::Relaxed) {
-            warn_of(cause);
-        }
+        Ok(Client { config, daemon, tmp_dir, unanswered: Unanswered::default(), notice, report: Mutex::default() })
     }
 
     /// Calls the daemon and measures the round trip of an answered request.
     fn call(self: &Arc<Self>, histogram: Histograms, request: Request, done: impl FnOnce(Reply) + Send + 'static) {
         let client = self.clone();
         let start = Instant::now();
+        let op = request.op.clone();
         self.daemon.call(request, move |reply| {
             match &reply {
                 Ok(_) => histogram(&mut client.report.lock().unwrap()).observe(start.elapsed()),
-                Err(cause) => client.warn(cause),
+                Err(cause) => client.notice.tell(&op, cause),
             }
             done(reply);
         });
@@ -155,9 +151,12 @@ impl Client {
     /// Reads the body before the next request can be read; the daemon stores it
     /// while later requests are served.
     fn put(self: Arc<Self>, reader: &mut Reader<impl BufRead>, request: protocol::Request) -> Result<(), String> {
-        let in_fallback = self.daemon.failure().is_some();
-        let tmp_dir = self.tmp_dir.clone().filter(|_| !in_fallback);
-        let mut body = Spool::new(self.config.fallback_dir.clone(), tmp_dir);
+        let failure = self.daemon.failure();
+        if let Some(cause) = &failure {
+            self.notice.tell(&Op::Put, cause);
+        }
+        let tmp_dir = self.tmp_dir.clone().filter(|_| failure.is_none());
+        let mut body = Spool::new(self.config.fallback_dir.clone(), tmp_dir, self.notice.clone());
         if request.body_size > 0 {
             reader.copy_body(&mut body, request.body_size)?;
         }
@@ -222,13 +221,9 @@ impl Client {
         }
         let close = Request { op: Op::Close, report: Some(report), ..Default::default() };
         if let Err(cause) = self.daemon.ask(close) {
-            self.warn(&cause);
+            self.notice.tell(&Op::Close, &cause);
         }
     }
-}
-
-fn warn_of(cause: &str) {
-    eprintln!("go-cache-daemon: building without the daemon's cache after an error: {cause}");
 }
 
 fn hit(id: i64, response: Response) -> protocol::Response {

@@ -3,12 +3,12 @@
 mod support;
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use go_cache_daemon::store::OutputId;
-use go_cache_daemon::wire::{Conn, Hello, Op, Request, Response};
+use go_cache_daemon::wire::{CallError, Conn, Hello, Op, Request, Response};
 use support::{Daemon, Scratch, log_events};
 
 fn hello_from(worktree: &str) -> Request {
@@ -242,4 +242,25 @@ fn an_idle_daemon_empties_its_ram_once_per_idle_period() {
     }
     assert_eq!(idle_shrinks(Path::new(&log)).len(), 2);
     daemon.shutdown();
+}
+
+#[test]
+fn a_silent_daemon_times_out_and_a_closed_one_is_lost() {
+    let scratch = Scratch::new();
+    let listener = UnixListener::bind(scratch.socket()).unwrap();
+    let conn = Conn::dial(Path::new(&scratch.socket()), Some(Duration::from_millis(200))).unwrap();
+    let huge = Request { op: Op::Put, tmp_path: "x".repeat(4 << 20), ..Default::default() };
+    let failure = conn.ask(huge).unwrap_err();
+    assert!(matches!(failure, CallError::TimedOut(_)), "{failure:?}");
+    drop(listener);
+    drop(conn);
+
+    let scratch = Scratch::new();
+    let listener = UnixListener::bind(scratch.socket()).unwrap();
+    let conn = Conn::dial(Path::new(&scratch.socket()), None).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    drop(stream);
+    let request = Request { op: Op::Get, action_id: vec![1; 32], ..Default::default() };
+    let failure = conn.ask(request).unwrap_err();
+    assert!(matches!(failure, CallError::Lost(_)), "{failure:?}");
 }

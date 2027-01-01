@@ -1,8 +1,11 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use super::fallback::FallbackNotice;
 use crate::files;
+use crate::wire::Op;
 
 /// The body of one put: in the daemon's RAM directory, or in the fallback
 /// directory when there is no daemon or its tmpfs is full. Dropping it removes
@@ -16,11 +19,12 @@ pub(super) struct Spool {
     tmp_dir: Option<PathBuf>,
     written: u64,
     failure: Option<io::Error>,
+    notice: Arc<FallbackNotice>,
 }
 
 impl Spool {
-    pub fn new(fallback_dir: PathBuf, tmp_dir: Option<PathBuf>) -> Spool {
-        Spool { fallback_dir, file: None, tmp_dir, written: 0, failure: None }
+    pub fn new(fallback_dir: PathBuf, tmp_dir: Option<PathBuf>, notice: Arc<FallbackNotice>) -> Spool {
+        Spool { fallback_dir, file: None, tmp_dir, written: 0, failure: None, notice }
     }
 
     pub fn error(&self) -> Option<String> {
@@ -69,7 +73,7 @@ impl Spool {
                     return Ok(());
                 }
                 Err(error) => {
-                    eprintln!("go-cache-daemon: writing to the fallback directory instead: {error}");
+                    self.notice.tell_ram_dir_full(&Op::Put, &error);
                     self.tmp_dir = None;
                 }
             }
@@ -115,7 +119,7 @@ impl Spool {
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) if !self.in_fallback() => {
-                    eprintln!("go-cache-daemon: writing to the fallback directory instead: {error}");
+                    self.notice.tell_ram_dir_full(&Op::Put, &error);
                     self.move_to_fallback()?;
                 }
                 Err(error) => return Err(error),
