@@ -253,5 +253,12 @@ chown "$HOST_USER:$HOST_USER" "$HOST_HOME/.config"
 # shellcheck source=scripts/go-cache-entrypoint.sh
 . /usr/local/lib/harness-docker/go-cache-entrypoint.sh
 
+# ── Go build cache daemon ───────────────────────────────────────
+# A no-op unless GO_CACHE_DAEMON=yes, which the compose override sets; with it
+# on, a bad daemon setting stops the start and the supervisor runs in the
+# background as the host user.
+# shellcheck source=scripts/go-cache-daemon-entrypoint.sh
+. /usr/local/lib/harness-docker/go-cache-daemon-entrypoint.sh
+
 # ── Drop to host user and exec CMD ──────────────────────────────
 exec gosu "$HOST_USER" "$@"

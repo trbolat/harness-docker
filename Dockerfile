@@ -296,7 +296,8 @@ RUN set -e; \
 # rebuilds only that stage and the final copy. The cargo-deny stage leaves /out
 # empty when Rust is off; the mise stage leaves /out empty when MISE_TOOL is
 # off; the observability stage leaves /out empty when OBSERVABILITY_TOOLCHAIN
-# is off.
+# is off; the go-cache-daemon stage leaves /out empty when GO_CACHE_DAEMON is
+# off.
 FROM base AS install-shellcheck
 ARG SHELLCHECK_VERSION=0.12.0
 RUN set -eu; \
@@ -429,6 +430,35 @@ RUN set -eu; \
       rm -f "$mimir_binary"; \
       /out/usr/local/bin/promtool --version; \
       /out/usr/local/bin/mimirtool version; \
+    fi
+
+# The Go build cache daemon stage: a small Rust binary built from
+# go-cache-daemon/ (Cargo.toml, Cargo.lock and src/ only, so a local tests/ or
+# target/ never reaches the build). It copies the Rust toolchain from
+# install-rust, builds offline with the locked standard-library-only crate in a
+# target directory inside the stage, and installs the binary as
+# /usr/local/bin/go-cache-daemon. With GO_CACHE_DAEMON off /out stays empty;
+# with yes and no cargo in the stage (Rust off) the build stops with a message
+# instead of a stub-cargo error. See docs/setup.md and
+# docs/go-cache-daemon-spec.md.
+FROM base AS build-go-cache-daemon
+ARG GO_CACHE_DAEMON=""
+COPY --from=install-rust /out/ /
+COPY go-cache-daemon/Cargo.toml go-cache-daemon/Cargo.lock /src/go-cache-daemon/
+COPY go-cache-daemon/src/ /src/go-cache-daemon/src/
+RUN set -eu; \
+    mkdir -p /out/usr/local/bin; \
+    if [ "$GO_CACHE_DAEMON" = yes ]; then \
+      if [ ! -x /usr/local/cargo/bin/cargo ]; then \
+        echo "GO_CACHE_DAEMON=yes needs the Rust toolchain in the image; enable RUST_TOOLCHAIN in config/.env" >&2; \
+        exit 1; \
+      fi; \
+      env RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo \
+        CARGO_TARGET_DIR=/tmp/go-cache-daemon-target \
+        /usr/local/cargo/bin/cargo build --release --locked --offline \
+          --manifest-path /src/go-cache-daemon/Cargo.toml; \
+      install -m 0755 /tmp/go-cache-daemon-target/release/go-cache-daemon /out/usr/local/bin/go-cache-daemon; \
+      rm -rf /tmp/go-cache-daemon-target /src/go-cache-daemon; \
     fi
 
 # ── Harness installs ─────────────────────────────────────────────
@@ -613,6 +643,7 @@ COPY --from=install-mise /out/ /
 COPY --from=install-cargo-deny /out/ /
 COPY --from=install-slackcli /out/ /
 COPY --from=install-observability /out/ /
+COPY --from=build-go-cache-daemon /out/ /
 # The global puppeteer-core lands in /out/usr/local/lib/node_modules; COPY of a
 # directory merges, so the global modules from `base` (typescript, pyright and
 # any EXTRA_NPM_PACKAGES) are preserved, not replaced.
@@ -790,6 +821,9 @@ COPY scripts/rustup-seed.sh    /usr/local/lib/harness-docker/rustup-seed.sh
 # Kept beside the seed so an edit to the trim hook also does not invalidate the
 # shared lower layers.
 COPY scripts/go-cache-entrypoint.sh /usr/local/lib/harness-docker/go-cache-entrypoint.sh
+# Kept beside the trim hook so an edit to the daemon hook does not invalidate
+# the shared lower layers either.
+COPY scripts/go-cache-daemon-entrypoint.sh /usr/local/lib/harness-docker/go-cache-daemon-entrypoint.sh
 COPY scripts/go-cache-trim.sh  /usr/local/bin/go-cache-trim
 COPY docker/gitignore-global   /etc/gitignore_global
 COPY docker/gitconfig-system   /etc/gitconfig
@@ -916,6 +950,7 @@ RUN t=$(mktemp -d) \
 RUN chmod +x /usr/bin/git /usr/bin/docker /usr/local/bin/entrypoint.sh /usr/local/bin/go-cache-trim \
       /usr/local/bin/harness-session /etc/profile.d/harness-path.sh \
       /usr/local/lib/harness-docker/rustup-seed.sh \
+      /usr/local/lib/harness-docker/go-cache-daemon-entrypoint.sh \
     && mkdir -p /usr/local/lib/harness-docker/guard-bin \
     && ln -sf /usr/bin/git /usr/local/lib/harness-docker/guard-bin/git \
     && ln -sf /usr/bin/docker /usr/local/lib/harness-docker/guard-bin/docker \
@@ -931,6 +966,23 @@ RUN chmod +x /usr/bin/git /usr/bin/docker /usr/local/bin/entrypoint.sh /usr/loca
     && ln -sf /usr/local/bin/harness-notifier /usr/local/bin/vibe-notifier \
     && ln -sf /usr/local/bin/harness-notifier /usr/local/bin/opencode-notifier \
     && ln -sf /usr/local/bin/harness-notifier /usr/local/bin/agy-notifier
+# With GO_CACHE_DAEMON on, the binary installed from build-go-cache-daemon is
+# linked as the guarded go: a `go` symlink resolves go with argv[0] `go`, which
+# the binary runs as a pass-through without GOCACHEPROG so `go tool` and `go
+# run` keep Go's own executable cache. guard-bin is ahead of the mise shims and
+# /usr/local/go/bin on PATH and scripts/profile-path.sh puts it back in login
+# shells. `supervise --check` with no flags must be refused, which proves the
+# binary executes in this image.
+ARG GO_CACHE_DAEMON=""
+RUN set -eu; \
+    if [ "$GO_CACHE_DAEMON" = yes ]; then \
+      test -x /usr/local/bin/go-cache-daemon; \
+      ln -sf /usr/local/bin/go-cache-daemon /usr/local/lib/harness-docker/guard-bin/go; \
+      if /usr/local/bin/go-cache-daemon supervise --check >/dev/null 2>&1; then \
+        echo 'go-cache-daemon supervise --check accepted an empty flag list' >&2; \
+        exit 1; \
+      fi; \
+    fi
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["sleep", "infinity"]
