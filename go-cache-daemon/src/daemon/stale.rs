@@ -86,26 +86,38 @@ impl Daemon {
 
 /// None when the entry is already gone.
 fn remove_entry(path: &Path) -> io::Result<Option<i64>> {
-    let bytes = match entry_bytes(path) {
-        Ok(bytes) => bytes,
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    match std::fs::remove_dir_all(path) {
-        Ok(()) => Ok(Some(bytes)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+    if metadata.is_dir() {
+        let bytes = directory_bytes(path)?;
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    } else {
+        let bytes = i64::try_from(metadata.len()).map_err(io::Error::other)?;
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 }
 
-fn entry_bytes(path: &Path) -> io::Result<i64> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if !metadata.is_dir() {
-        return i64::try_from(metadata.len()).map_err(io::Error::other);
-    }
+fn directory_bytes(path: &Path) -> io::Result<i64> {
     let mut total = 0;
     for entry in std::fs::read_dir(path)? {
-        total += entry_bytes(&entry?.path())?;
+        let child = entry?.path();
+        let metadata = std::fs::symlink_metadata(&child)?;
+        if metadata.is_dir() {
+            total += directory_bytes(&child)?;
+        } else {
+            total += i64::try_from(metadata.len()).map_err(io::Error::other)?;
+        }
     }
     Ok(total)
 }

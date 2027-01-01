@@ -269,6 +269,25 @@ fn a_stale_run_directory_is_removed_once_no_older_client_is_alive() {
 }
 
 #[test]
+fn a_stale_file_directly_under_the_ram_directory_is_removed() {
+    let scratch = Scratch::new();
+    let log = scratch.path("log");
+    let ram = scratch.0.join("ram");
+    std::fs::create_dir_all(&ram).unwrap();
+    std::fs::write(ram.join("stray"), [b'x'; 40]).unwrap();
+
+    let daemon = Daemon::start(&scratch, &[]);
+
+    let removed: Vec<_> = events_named(Path::new(&log), "stale_ram_removed");
+    assert_eq!(removed.len(), 1, "{}", daemon.log());
+    assert_eq!(removed[0].string("dir").unwrap(), "stray");
+    assert_eq!(removed[0].int("bytes").unwrap(), 40);
+    assert!(!ram.join("stray").exists());
+    assert!(!daemon.log().contains("remove stale RAM directory"), "{}", daemon.log());
+    daemon.shutdown();
+}
+
+#[test]
 fn a_restart_holds_disk_cleanup_while_an_older_client_is_alive() {
     let _turn = older_client_turn();
     let scratch = Scratch::new();
