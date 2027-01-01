@@ -120,9 +120,14 @@ impl Store {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        for dir in
-            [self.ram.body_dir(), self.ram.tmp_dir(), self.disk.body_dir(), self.disk.meta_dir(), self.disk.tmp_dir()]
-        {
+        for dir in [
+            self.ram.body_dir(),
+            self.ram.tmp_dir(),
+            self.disk.body_dir(),
+            self.disk.meta_dir(),
+            self.disk.log_dir(),
+            self.disk.tmp_dir(),
+        ] {
             std::fs::create_dir_all(dir)?;
         }
         Ok(())

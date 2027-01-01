@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::state::Locked;
 use super::{ActionId, HintMode, OutputId, Store};
+use crate::files;
 use crate::json::Object;
 
 #[derive(Default, Debug, PartialEq)]
@@ -32,14 +33,14 @@ impl Store {
 
 impl Locked<'_> {
     fn forget_worktree(&mut self, root: &str) -> HintResult {
-        self.forgotten.insert(root.to_owned());
         let mut result = HintResult::default();
         let mut affected: HashMap<OutputId, i64> = HashMap::new();
         let used_here: Vec<ActionId> =
             self.entries.iter().filter(|(_, e)| e.worktrees.contains(root)).map(|(action, _)| *action).collect();
         for action in used_here {
-            let entry = &self.entries[&action];
-            if entry.worktrees.iter().any(|worktree| !self.forgotten.contains(worktree)) {
+            let Some(entry) = self.entries.get_mut(&action) else { continue };
+            entry.worktrees.remove(root);
+            if !entry.worktrees.is_empty() {
                 result.kept_shared += 1;
                 continue;
             }
@@ -60,6 +61,9 @@ impl Locked<'_> {
                     self.requeue(id);
                 }
             }
+        }
+        if let Some(path) = self.worktree_logs.remove(root) {
+            files::remove(&path);
         }
         // Bytes counts the outputs that no other entry keeps alive.
         for (id, size) in affected {

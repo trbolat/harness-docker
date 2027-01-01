@@ -12,9 +12,7 @@ pub struct Lease {
 }
 
 impl Store {
-    /// Also revives a forgotten worktree that is being built in again.
     pub fn new_lease(&self, worktree: &str) -> Lease {
-        self.lock().forgotten.remove(worktree);
         Lease { worktree: worktree.to_owned(), held: Mutex::default() }
     }
 

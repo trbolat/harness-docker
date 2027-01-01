@@ -403,6 +403,80 @@ fn worktrees_survive_a_restart() {
 }
 
 #[test]
+fn getting_an_entry_from_many_worktrees_writes_bytes_linear_in_worktrees() {
+    const WORKTREES: i64 = 200;
+    const BYTES_PER_WORKTREE: i64 = 128;
+    let scratch = Scratch::new();
+    let store = open(&scratch, Settings { ram_max: 0, ..DEFAULTS });
+    put_released(&store, "shared", &body("s", 60));
+    let before = store.snapshot().counters.disk_bytes_written;
+
+    for i in 0..WORKTREES {
+        assert_eq!(get_from(&store, &format!("/w/{i:03}"), "shared"), Some(body("s", 60)));
+    }
+
+    let growth = store.snapshot().counters.disk_bytes_written - before;
+    assert!(growth <= WORKTREES * BYTES_PER_WORKTREE, "{growth} bytes for {WORKTREES} worktrees");
+}
+
+#[test]
+fn putting_one_action_from_many_worktrees_writes_bytes_linear_in_worktrees() {
+    const WORKTREES: i64 = 200;
+    const BYTES_PER_WORKTREE: i64 = 256;
+    let scratch = Scratch::new();
+    let store = open(&scratch, Settings { ram_max: 0, ..DEFAULTS });
+    put_released(&store, "same", &body("s", 60));
+    let before = store.snapshot().counters.disk_bytes_written;
+
+    for i in 0..WORKTREES {
+        let lease = store.new_lease(&format!("/w/{i:03}"));
+        put(&store, &lease, "same", &body("s", 60));
+        store.release(&lease);
+    }
+
+    let growth = store.snapshot().counters.disk_bytes_written - before;
+    assert!(growth <= WORKTREES * BYTES_PER_WORKTREE, "{growth} bytes for {WORKTREES} worktrees");
+}
+
+#[test]
+fn a_forgotten_worktree_used_again_survives_a_restart() {
+    let scratch = Scratch::new();
+    let settings = Settings { ram_max: 0, ..DEFAULTS };
+    let first = open(&scratch, settings.clone());
+    let live = first.new_lease("/live");
+    put(&first, &live, "shared", &body("s", 60));
+    first.release(&live);
+    assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
+    assert_eq!(first.forget_worktree("/dead"), HintResult { dropped: 0, demoted: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
+    drop(first);
+
+    let second = open(&scratch, settings);
+
+    assert_eq!(second.forget_worktree("/dead"), HintResult { dropped: 0, demoted: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(get_from(&second, "/live", "shared"), Some(body("s", 60)));
+}
+
+#[test]
+fn a_forgotten_worktree_does_not_come_back_after_a_restart() {
+    let scratch = Scratch::new();
+    let settings = Settings { ram_max: 0, ..DEFAULTS };
+    let first = open(&scratch, settings.clone());
+    let live = first.new_lease("/live");
+    put(&first, &live, "shared", &body("s", 60));
+    first.release(&live);
+    assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
+    assert_eq!(first.forget_worktree("/dead"), HintResult { dropped: 0, demoted: 0, bytes: 0, kept_shared: 1 });
+    drop(first);
+
+    let second = open(&scratch, settings);
+
+    assert_eq!(second.forget_worktree("/dead"), HintResult::default());
+    assert_eq!(second.forget_worktree("/live"), HintResult { dropped: 1, demoted: 0, bytes: 60, kept_shared: 0 });
+    assert_eq!(get_from(&second, "/live", "shared"), None);
+}
+
+#[test]
 fn a_flush_keeps_what_admission_accepts_across_a_restart() {
     let scratch = Scratch::new();
     let settings = Settings { admit: "any:hits:1+age:300ms", ..DEFAULTS };

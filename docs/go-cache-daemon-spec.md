@@ -108,7 +108,8 @@ when either is off.
 
 The idle shrink is the safety valve for the RAM cost: a container with no `go`
 command for 30 minutes gives the RAM tier back to the tmpfs without losing its
-disk tier.
+disk tier. The idle period counts only time the machine is awake (a monotonic
+clock that stops while a host sleeps).
 
 ### RAM tier of a run
 
@@ -130,6 +131,36 @@ from `/proc/self/stat`. The check runs once at start and every 10 s on the
 trimming thread until no stale entry is left. A restarted daemon therefore
 starts with an empty RAM tier, while the tmpfs can hold up to the killed run's
 size above the hard cap until the `go` commands of that run have ended.
+
+### Disk tier
+
+The disk tier keeps bodies in `o/`, action metadata in `a/`, and one
+append-only membership log per worktree in `w/`. An action's metadata file
+`a/<action>` holds only its `output`, `size`, and `put_time`, so its size does
+not depend on how many worktrees used the entry. Which worktrees use which
+recorded action lives in the logs: a log's first line is its worktree root as
+a JSON string, and every further line is one action ID in hex. The daemon
+keeps a map from root to log path, creates a new log with `files::create_temp`
+when the root first needs one, and opens the log only to append one line with
+one write, so no file handles are kept across append calls.
+
+A line is appended when an entry becomes recorded (one line in the log of
+each of its worktrees) and when a recorded entry gains a worktree it did not
+have (one line in that worktree's log). Rewriting the metadata of an entry
+that is already recorded appends nothing, so gets and puts from many
+worktrees write bytes proportional to the number of worktrees rather than
+quadratic in it. `disk_bytes_written` counts appended bytes and a new log's
+header, while `disk_files_written` counts only new files, so an append to an
+existing log adds no file.
+
+Forgetting a worktree removes its root from the worktree set of every entry
+that has it; an entry whose set becomes empty is dropped or demoted, while an
+entry shared with another worktree stays. The worktree's log and map entry
+are deleted, and a worktree built in again afterwards is recorded again in a
+new log. At start the daemon restores the metadata first and then reads every
+log, adding each root to the restored entries its lines name; a log with an
+unreadable header or naming no restored action is removed, and a line that is
+not an action ID is skipped.
 
 ### Compose environment and shutdown
 

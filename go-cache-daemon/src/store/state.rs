@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
 use std::sync::{Condvar, MutexGuard};
 
 use super::hardcap::{HardCapEpisode, StoreEvent};
@@ -61,7 +62,7 @@ pub(super) struct State {
     pub pinned_bytes: i64,
     pub over_soft: SoftCapExcess,
     pub write_backs: u32,
-    pub forgotten: HashSet<String>,
+    pub worktree_logs: HashMap<String, PathBuf>,
     pub dropped_by_hint: HashMap<ActionId, i64>,
     pub hard_cap_episode: Option<HardCapEpisode>,
     pub events: Vec<StoreEvent>,
@@ -83,7 +84,7 @@ impl State {
             pinned_bytes: 0,
             over_soft: SoftCapExcess::new(ram_soft_cap),
             write_backs: 0,
-            forgotten: HashSet::new(),
+            worktree_logs: HashMap::new(),
             dropped_by_hint: HashMap::new(),
             hard_cap_episode: None,
             events: Vec::new(),
@@ -168,6 +169,10 @@ impl State {
     pub fn count_disk_write(&mut self, bytes: i64) {
         self.counters.disk_bytes_written += bytes;
         self.counters.disk_files_written += 1;
+    }
+
+    pub fn count_disk_append(&mut self, bytes: i64) {
+        self.counters.disk_bytes_written += bytes;
     }
 }
 

@@ -56,15 +56,30 @@ impl Locked<'_> {
 
     /// Keeps the recorded worktrees current, so the hint still knows who uses
     /// the entry after a restart.
-    fn join_worktree(&mut self, action: ActionId, worktree: &str) {
+    pub(super) fn join_worktree(&mut self, action: ActionId, worktree: &str) {
         let Some(entry) = self.entries.get_mut(&action) else { return };
-        if entry.worktrees.contains(worktree) {
+        if !entry.worktrees.insert(worktree.to_owned()) {
             return;
         }
-        entry.worktrees.insert(worktree.to_owned());
-        let id = entry.output;
-        if self.output(id).on_disk {
-            self.write_meta(action);
+        if entry.recorded {
+            self.append_worktree_action(worktree, action);
+        }
+    }
+
+    pub(super) fn append_worktree_action(&mut self, worktree: &str, action: ActionId) {
+        if let Some(path) = self.worktree_logs.get(worktree).cloned() {
+            match self.store.disk.append_log(&path, action) {
+                Ok(written) => self.count_disk_append(written),
+                Err(error) => eprintln!("write the log of {worktree}: {error}"),
+            }
+            return;
+        }
+        match self.store.disk.create_log(worktree, action) {
+            Ok((path, written)) => {
+                self.worktree_logs.insert(worktree.to_owned(), path);
+                self.count_disk_write(written);
+            }
+            Err(error) => eprintln!("write the log of {worktree}: {error}"),
         }
     }
 

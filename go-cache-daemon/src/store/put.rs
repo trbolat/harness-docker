@@ -93,8 +93,7 @@ impl Locked<'_> {
         }
         self.serials += 1;
         let serial = self.serials;
-        let state = &mut **self;
-        let entry = state.entries.entry(action).or_insert_with(|| Entry {
+        self.entries.entry(action).or_insert_with(|| Entry {
             serial,
             output: id,
             put_time: 0,
@@ -103,12 +102,13 @@ impl Locked<'_> {
             demoted: false,
             recorded: false,
         });
+        let entry = self.entries.get_mut(&action).expect("the entry was just inserted");
         entry.put_time = now_unix_nanos();
-        entry.worktrees.insert(lease.worktree.clone());
         entry.demoted = false;
-        let serial = entry.serial;
-        state.output(id).entries.insert(action);
-        state.dropped_by_hint.remove(&action);
+        self.join_worktree(action, &lease.worktree);
+        let serial = self.entries[&action].serial;
+        self.output(id).entries.insert(action);
+        self.dropped_by_hint.remove(&action);
         serial
     }
 }

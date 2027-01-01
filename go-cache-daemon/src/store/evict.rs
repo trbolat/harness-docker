@@ -179,12 +179,20 @@ impl Locked<'_> {
     pub(super) fn write_meta(&mut self, action: ActionId) {
         let entry = &self.entries[&action];
         let size = self.outputs[&entry.output].size;
+        let was_recorded = entry.recorded;
         match self.store.disk.write_meta(action, entry, size) {
             Ok(written) => {
                 if let Some(entry) = self.entries.get_mut(&action) {
                     entry.recorded = true;
                 }
                 self.count_disk_write(written);
+                if !was_recorded {
+                    let worktrees: Vec<String> =
+                        self.entries.get(&action).map(|e| e.worktrees.iter().cloned().collect()).unwrap_or_default();
+                    for worktree in worktrees {
+                        self.append_worktree_action(&worktree, action);
+                    }
+                }
             }
             Err(error) => eprintln!("write metadata of {action}: {error}"),
         }
@@ -247,6 +255,9 @@ impl Locked<'_> {
         }
         for action in self.actions_of(id) {
             files::remove(&self.store.meta_path(action));
+            if let Some(entry) = self.entries.get_mut(&action) {
+                entry.recorded = false;
+            }
         }
         files::remove(&self.store.disk_path(id));
         self.set_on_disk(id, None);

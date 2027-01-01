@@ -6,13 +6,14 @@ use super::tier::Meta;
 use crate::files;
 
 impl Locked<'_> {
-    /// Rebuilds the disk index from the action metadata. Hits, demotions and
-    /// forgotten worktrees are not persisted and start empty; recency follows
+    /// Rebuilds the disk index from the action metadata and worktree logs.
+    /// Hits and demotions are not persisted and start empty; recency follows
     /// the put time.
     pub(super) fn restore(&mut self) -> io::Result<()> {
         for meta in self.read_metas()? {
             self.restore_entry(meta)?;
         }
+        self.restore_worktrees()?;
         self.remove_unreferenced_bodies()?;
         self.trim_disk();
         Ok(())
@@ -54,7 +55,7 @@ impl Locked<'_> {
             output: id,
             put_time: meta.put_time,
             hits: 0,
-            worktrees: meta.worktrees.into_iter().collect(),
+            worktrees: Default::default(),
             demoted: false,
             recorded: true,
         };
@@ -62,6 +63,35 @@ impl Locked<'_> {
         self.output(id).entries.insert(meta.action);
         self.touch(id);
         self.requeue(id);
+        Ok(())
+    }
+
+    fn restore_worktrees(&mut self) -> io::Result<()> {
+        let disk = &self.store.disk;
+        let paths =
+            std::fs::read_dir(disk.log_dir())?.map(|file| file.map(|f| f.path())).collect::<io::Result<Vec<_>>>()?;
+        for path in paths {
+            let (root, actions) = match disk.read_log(&path) {
+                Ok(log) => log,
+                Err(error) => {
+                    eprintln!("worktree log {} is unreadable and removed: {error}", path.display());
+                    files::remove(&path);
+                    continue;
+                }
+            };
+            let mut named_restored = false;
+            for action in actions {
+                if let Some(entry) = self.entries.get_mut(&action) {
+                    entry.worktrees.insert(root.clone());
+                    named_restored = true;
+                }
+            }
+            if named_restored {
+                self.worktree_logs.insert(root, path);
+            } else {
+                files::remove(&path);
+            }
+        }
         Ok(())
     }
 

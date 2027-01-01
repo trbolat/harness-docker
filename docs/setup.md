@@ -355,8 +355,11 @@ keys include the worktree path, so many worktrees each add their own entries.
 With the daemon on, `GOCACHEPROG` points Go at the daemon's client, which keeps
 the build cache in RAM first and writes only entries under 1 MB to disk:
 measured on a day workload of four parallel worktrees, disk writes dropped from
-26.4 GB to 5.75 GB while the hit rate stayed at 88.9%. The measurements and
-the design are in [docs/go-cache-daemon-spec.md](go-cache-daemon-spec.md).
+26.4 GB to 5.75 GB while the hit rate stayed at 88.9%. The disk tier keeps a
+body once, a small action record whose size does not depend on worktrees, and
+an append-only membership log per worktree, so its metadata writes stay
+proportional to the number of worktrees. The measurements and the design are
+in [docs/go-cache-daemon-spec.md](go-cache-daemon-spec.md).
 
 RAM cost: the daemon's RAM tier lives on the `/tmp` tmpfs and can grow to
 **6 GB by default per container** (hard cap). Above the soft cap (4 GB by

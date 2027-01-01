@@ -1,4 +1,5 @@
-use std::io;
+use std::fs::OpenOptions;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use super::state::Entry;
@@ -7,7 +8,8 @@ use crate::files;
 use crate::json::{self, Object, Value};
 
 /// The file layout of one cache directory: o/ holds the bodies, tmp/ what is
-/// still being written, and a/ (disk only) the action metadata.
+/// still being written, a/ (disk only) the action metadata and w/ (disk only)
+/// one append-only membership log per worktree.
 pub(super) struct Tier {
     root: PathBuf,
 }
@@ -18,7 +20,6 @@ pub(super) struct Meta {
     pub output: OutputId,
     pub size: i64,
     pub put_time: i64,
-    pub worktrees: Vec<String>,
 }
 
 impl Tier {
@@ -40,6 +41,10 @@ impl Tier {
 
     pub fn meta_path(&self, action: ActionId) -> PathBuf {
         self.meta_dir().join(action.to_string())
+    }
+
+    pub fn log_dir(&self) -> PathBuf {
+        self.root.join("w")
     }
 
     pub fn body_path(&self, id: OutputId) -> PathBuf {
@@ -65,13 +70,10 @@ impl Tier {
 
     /// Returns the bytes written.
     pub fn write_meta(&self, action: ActionId, entry: &Entry, size: i64) -> io::Result<i64> {
-        let mut worktrees = String::new();
-        Value::Array(entry.worktrees.iter().cloned().map(Value::String).collect()).write(&mut worktrees);
         let mut record = Object::new();
         record.string("output", &entry.output.to_string());
         record.int("size", size);
         record.int("put_time", entry.put_time);
-        record.raw("worktrees", &worktrees);
         let data = record.finish();
 
         let tmp = self.temp_file()?;
@@ -86,23 +88,60 @@ impl Tier {
     pub fn read_meta(&self, path: &Path) -> io::Result<Meta> {
         let record = json::parse(&std::fs::read_to_string(path)?)?;
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        let worktrees = match record.field("worktrees") {
-            None => Vec::new(),
-            Some(Value::Array(items)) => items
-                .iter()
-                .map(|item| match item {
-                    Value::String(worktree) => Ok(worktree.clone()),
-                    _ => Err(io::Error::other("worktrees: want strings")),
-                })
-                .collect::<io::Result<_>>()?,
-            Some(_) => return Err(io::Error::other("worktrees: want an array")),
-        };
         Ok(Meta {
             action: ActionId::from_hex(name).map_err(io::Error::other)?,
             output: OutputId::from_hex(&record.string("output")?).map_err(io::Error::other)?,
             size: record.int("size")?,
             put_time: record.int("put_time")?,
-            worktrees,
         })
+    }
+
+    /// Creates a worktree's log with its root header and the first action.
+    /// Returns the path and the bytes written.
+    pub fn create_log(&self, root: &str, action: ActionId) -> io::Result<(PathBuf, i64)> {
+        let (mut file, path) = files::create_temp(&self.log_dir(), "w-")?;
+        let mut data = String::new();
+        Value::String(root.to_owned()).write(&mut data);
+        data.push('\n');
+        data.push_str(&action.to_string());
+        data.push('\n');
+        if let Err(error) = file.write_all(data.as_bytes()) {
+            files::remove(&path);
+            return Err(error);
+        }
+        Ok((path, data.len() as i64))
+    }
+
+    /// Appends one action line with one write. Returns the bytes written.
+    pub fn append_log(&self, path: &Path, action: ActionId) -> io::Result<i64> {
+        let line = format!("{action}\n");
+        let bytes = line.as_bytes();
+        let mut file = OpenOptions::new().append(true).open(path)?;
+        loop {
+            match file.write(bytes) {
+                Ok(written) if written == bytes.len() => return Ok(bytes.len() as i64),
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(written) => return Err(io::Error::other(format!("wrote {written} of {} bytes", bytes.len()))),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// Reads the root header and the valid action IDs of a log.
+    pub fn read_log(&self, path: &Path) -> io::Result<(String, Vec<ActionId>)> {
+        let data = std::fs::read(path)?;
+        let mut lines = data.split(|&byte| byte == b'\n');
+        let header = std::str::from_utf8(lines.next().unwrap_or_default())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let root = match json::parse(header)? {
+            Value::String(root) => root,
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "header is not a string")),
+        };
+        let actions = lines
+            .filter_map(|line| std::str::from_utf8(line).ok())
+            .filter_map(|line| ActionId::from_hex(line.trim()).ok())
+            .collect();
+        Ok((root, actions))
     }
 }
