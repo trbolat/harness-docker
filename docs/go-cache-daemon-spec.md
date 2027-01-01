@@ -144,12 +144,12 @@ a JSON string, and every further line is one action ID in hex. The daemon
 creates a root's log when the root first needs one, and opens it only to
 append one line with one write, so no file handles are kept between appends.
 
-A line is appended when an entry becomes recorded (one line in the log of
-each of its worktrees) and when a recorded entry gains a worktree it did not
-have (one line in that worktree's log). Rewriting the metadata of an entry
-that is already recorded appends nothing, so gets and puts from many
-worktrees write bytes proportional to the number of worktrees rather than
-quadratic in it. `disk_bytes_written` counts appended bytes and a new log's
+A worktree's log gains an entry's line once: when the entry becomes recorded
+(one line in the log of each of its worktrees) and when a recorded entry gains
+a worktree it did not have (one line in that worktree's log). Rewriting the
+metadata of an entry appends only the worktrees its logs do not yet name, so
+gets and puts from many worktrees write bytes proportional to the number of
+worktrees rather than quadratic in it. `disk_bytes_written` counts appended bytes and a new log's
 header, while `disk_files_written` counts only new files, so an append to an
 existing log adds no file.
 

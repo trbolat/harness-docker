@@ -90,6 +90,7 @@ impl Locked<'_> {
             output: id,
             put_time: meta.put_time,
             worktrees: Default::default(),
+            logged: Default::default(),
             recorded: true,
         };
         self.entries.insert(meta.action, entry);
@@ -122,6 +123,7 @@ impl Locked<'_> {
             for action in restored {
                 let entry = self.entries.get_mut(&action).expect("the action was restored");
                 entry.worktrees.insert(root_id);
+                entry.logged.insert(root_id);
             }
         }
         Ok(())

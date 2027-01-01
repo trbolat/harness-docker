@@ -17,6 +17,9 @@ pub(super) struct Entry {
     pub output: OutputId,
     pub put_time: i64,
     pub worktrees: BTreeSet<RootId>,
+    /// The worktrees whose logs already name this action, whether or not the
+    /// action's metadata is currently on disk.
+    pub logged: BTreeSet<RootId>,
     /// The action's metadata is on disk.
     pub recorded: bool,
 }

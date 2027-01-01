@@ -66,8 +66,9 @@ impl Locked<'_> {
             return;
         }
         let recorded = entry.recorded;
-        if recorded {
-            self.append_worktree_action(Some(root), worktree, action);
+        if recorded && self.append_worktree_action(Some(root), worktree, action) {
+            let entry = self.entries.get_mut(&action).expect("the entry stays indexed");
+            entry.logged.insert(root);
         }
     }
 

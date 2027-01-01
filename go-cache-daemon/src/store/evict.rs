@@ -170,26 +170,30 @@ impl Locked<'_> {
     pub(super) fn write_meta(&mut self, action: ActionId) {
         let entry = &self.entries[&action];
         let size = self.outputs[&entry.output].size;
-        let was_recorded = entry.recorded;
         match self.store.disk.write_meta(action, entry, size) {
             Ok(written) => {
                 if let Some(entry) = self.entries.get_mut(&action) {
                     entry.recorded = true;
                 }
                 self.count_disk_write(written);
-                if !was_recorded {
-                    let roots: Vec<_> = self
-                        .entries
-                        .get(&action)
-                        .map(|entry| entry.worktrees.iter().copied().collect())
-                        .unwrap_or_default();
-                    for root in roots {
-                        let worktree = self.roots.path(root).to_owned();
-                        self.append_worktree_action(Some(root), &worktree, action);
-                    }
-                }
+                self.append_missing_worktree_logs(action);
             }
             Err(error) => eprintln!("write metadata of {action}: {error}"),
+        }
+    }
+
+    fn append_missing_worktree_logs(&mut self, action: ActionId) {
+        let missing: Vec<_> = match self.entries.get(&action) {
+            Some(entry) => entry.worktrees.difference(&entry.logged).copied().collect(),
+            None => return,
+        };
+        for root in missing {
+            let worktree = self.roots.path(root).to_owned();
+            if self.append_worktree_action(Some(root), &worktree, action)
+                && let Some(entry) = self.entries.get_mut(&action)
+            {
+                entry.logged.insert(root);
+            }
         }
     }
 

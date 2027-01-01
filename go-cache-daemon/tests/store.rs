@@ -748,3 +748,35 @@ fn worktree_roots_are_stored_once_for_many_entries() {
     let growth = rss_bytes() - before;
     assert!(growth < 10 << 20, "{growth} bytes for {ENTRIES} entries and {WORKTREES} worktrees");
 }
+
+#[test]
+fn a_rewritten_entry_does_not_append_roots_already_logged() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, Settings { ram_max: 100, disk_max: 60, ..DEFAULTS });
+    let holder = store.new_lease("/w/0");
+    put(&store, &holder, "shared", &body("s", 60));
+    store.flush();
+    let other = store.new_lease("/w/1");
+    assert!(store.get(&other, action("shared")).unwrap().is_some());
+    store.release(&other);
+
+    let pressure = store.new_lease("/w/pressure");
+    put(&store, &pressure, "pressure", &body("p", 60));
+    store.release(&pressure);
+    store.forget_worktree("/w/pressure");
+    store.release(&holder);
+
+    let action_id = action("shared").to_string();
+    let log_lines = || -> usize {
+        std::fs::read_dir(scratch.0.join("disk/w"))
+            .unwrap()
+            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap().matches(&action_id).count())
+            .sum()
+    };
+    assert_eq!(log_lines(), 2, "one line per worktree before the rewrite");
+
+    store.empty_ram();
+
+    assert_eq!(log_lines(), 2, "the rewrite appended roots already logged");
+    assert!(get(&store, "shared").is_some());
+}

@@ -152,6 +152,7 @@ impl Locked<'_> {
             output: id,
             put_time: 0,
             worktrees: Default::default(),
+            logged: Default::default(),
             recorded: false,
         });
         entry.put_time = now_unix_nanos();
