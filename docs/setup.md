@@ -405,12 +405,14 @@ The pause before a restart starts at 1 s and doubles up to 60 s while the
 daemon keeps exiting within a minute; it resets after a run of a minute. The
 supervisor exits 0 once the daemon is gone after SIGTERM or SIGINT.
 
-`go tool` and `go run` run without `GOCACHEPROG`: a `go` symlink in
+`go tool`, `go run` and `go generate` run without `GOCACHEPROG`: a `go` symlink in
 `/usr/local/lib/harness-docker/guard-bin` dispatches them through the same
 binary's pass-through mode, because Go caches `go tool` and `go run`
-executables only in its own disk cache. `go-cache-trim` is unchanged and keeps
-capping `GOCACHE` with `GO_CACHE_CAP_GB` in both states; with the daemon on,
-`GOCACHE` holds only those pass-through entries.
+executables only in its own disk cache and `go generate` puts `GOROOT/bin`
+first on `PATH`. `go tool` directives inside `go generate` or `go test` never
+reach the pass-through. `go-cache-trim` is unchanged and keeps capping `GOCACHE`
+with `GO_CACHE_CAP_GB` in both states; with the daemon on, `GOCACHE` holds only
+those pass-through entries.
 
 Logs are written per container under
 `<log dir>/<container hostname>/` as `stats.jsonl` and `events*.jsonl` (in the

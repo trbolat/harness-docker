@@ -142,20 +142,32 @@ daemon:
 
 The supervisor logs the daemon's exit cause and restarts it.
 
-### `go tool` and `go run` pass-through
+### `go tool`, `go run` and `go generate` pass-through
 
 Go caches `go tool` and `go run` executables only in its own disk cache
 (`cmd/go/internal/work/buildid.go`), so under `GOCACHEPROG` a repeated
 `go tool golangci-lint` relinks: measured at 1.25–4.5 s per call instead of
-0.24 s.
+0.24 s. `go generate` runs without the cache program too, because it puts
+`GOROOT/bin` first on `PATH` so a `go tool` directive inside it never reaches
+the pass-through and would relink each time.
 
 The image therefore links the binary as `go` into
 `/usr/local/lib/harness-docker/guard-bin/go`, which is ahead of the mise shims
 and `/usr/local/go/bin` on `PATH` and is re-added by login shells. A `go`
 symlink runs `go-cache-daemon` with `argv[0]` `go`, which the binary handles as
-a pass-through: it runs `go tool` and `go run` without `GOCACHEPROG`, so Go's
+a pass-through: it runs `go tool`, `go run` and `go generate` without
+`GOCACHEPROG` (removing it from the child's environment, set or not), so Go's
 own executable cache on disk keeps tool binaries cached, while all other `go`
-commands keep the cache program.
+commands keep the cache program. The next `go` is searched on `PATH` after this
+binary's own entry, skipping directories that also stood before it, because a
+mise shim without the tool would run this binary again and loop; with no own
+entry on `PATH` (called by its full path) the whole `PATH` is searched. Empty
+and relative entries are skipped. With no other `go` it exits 127, naming the
+path it searched after; a child that cannot be executed exits 126.
+
+Commands Go runs with `GOROOT/bin` first on `PATH` do not reach the
+pass-through: a `go tool` directive inside `go generate` or `go test` bypasses
+it, and a `go build` inside such a directive uses the disk cache.
 
 ### `GOCACHE` and `go-cache-trim`
 
@@ -230,5 +242,6 @@ The first version keeps the smallest design that the measurements support:
   hold, not what the host's memory pressure does.
 - One tier shared across containers was not built; each container pays its own
   RAM cost, up to the hard cap (6 GB by default).
-- Pass-through covers `go tool` and `go run` only. Other `go` commands are
-  not unwrapped and keep going through the cache program.
+- Pass-through covers `go tool`, `go run` and `go generate` only. Other `go`
+  commands are not unwrapped and keep going through the cache program, and a
+  `go tool` directive inside `go generate` or `go test` never reaches it.

@@ -11,6 +11,7 @@ pub mod json;
 pub mod logs;
 pub mod metrics;
 pub mod os;
+pub mod passthrough;
 pub mod policy;
 pub mod store;
 pub mod supervisor;
