@@ -39,7 +39,8 @@ impl Locked<'_> {
         self.pin(lease, id);
         self.touch(id);
         let path = self.readable_output_path(id, false)?;
-        if self.output(id).on_disk && self.is_indexed(action, serial) {
+        let on_disk = self.output(id).on_disk;
+        if on_disk && self.is_indexed(action, serial) && self.admits(action) {
             self.write_meta(action);
         }
         self.admit_empty(action, serial);

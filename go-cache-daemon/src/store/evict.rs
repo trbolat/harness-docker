@@ -78,7 +78,7 @@ impl Locked<'_> {
         }
     }
 
-    fn admits(&self, action: ActionId) -> bool {
+    pub(super) fn admits(&self, action: ActionId) -> bool {
         let entry = &self.entries[&action];
         let input = AdmissionInput {
             age_nanos: now_unix_nanos() - entry.put_time,
@@ -116,6 +116,24 @@ impl Locked<'_> {
             let id = entry.output;
             let size = self.output(id).size;
             self.dropped_by_hint.insert(action, size);
+        }
+    }
+
+    /// Decides an unpinned disk body: one no admission policy accepts is
+    /// dropped, and one an admission policy accepts now gets its metadata.
+    pub(super) fn settle_unpinned_disk_body(&mut self, id: OutputId) {
+        if !self.outputs.get(&id).is_some_and(|output| output.on_disk) {
+            return;
+        }
+        if !self.any_admitted(id) {
+            self.drop_evicted(id);
+            return;
+        }
+        for action in self.actions_of(id) {
+            let unrecorded = self.entries.get(&action).is_some_and(|entry| !entry.recorded);
+            if unrecorded && self.admits(action) {
+                self.write_meta(action);
+            }
         }
     }
 

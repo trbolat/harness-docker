@@ -54,6 +54,7 @@ impl Locked<'_> {
             self.add_pinned(-size);
         }
         self.requeue(id);
+        self.settle_unpinned_disk_body(id);
         self.release_if_unused(id);
     }
 }

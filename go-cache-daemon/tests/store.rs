@@ -746,3 +746,48 @@ fn an_entry_that_leaves_admission_during_a_write_back_does_not_abort() {
     let snapshot = store.snapshot();
     assert_eq!((snapshot.ram_bytes, snapshot.disk_bytes), (0, 0));
 }
+
+#[test]
+fn an_unadmitted_spill_is_dropped_when_its_last_pin_is_released() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, Settings { ram_max: 80, admit: "size_lt:50", ..DEFAULTS });
+    let lease = store.new_lease("/w");
+    put(&store, &lease, "small", &body("s", 40));
+    let spilled = put(&store, &lease, "large", &body("l", 60));
+    assert!(Path::new(&spilled).starts_with(scratch.0.join("disk")));
+    assert_eq!(std::fs::read(&spilled).unwrap(), body("l", 60).as_bytes());
+    assert_eq!(
+        std::fs::read_dir(scratch.0.join("disk/a")).unwrap().count(),
+        0,
+        "metadata written for an unadmitted spill"
+    );
+
+    let other = store.new_lease("/other");
+    assert!(store.get(&other, action("large")).unwrap().is_some(), "the pinned spill is a hit");
+    store.release(&lease);
+    assert!(Path::new(&spilled).exists(), "the spill was dropped while another connection pinned it");
+    store.release(&other);
+
+    assert!(!Path::new(&spilled).exists(), "unadmitted spill stayed after its last pin");
+    let snapshot = store.snapshot();
+    assert_eq!((snapshot.disk_entries, snapshot.disk_bytes), (0, 0));
+}
+
+#[test]
+fn an_admitted_spill_is_recorded_and_survives_a_restart() {
+    let scratch = Scratch::new();
+    let settings = Settings { ram_max: 80, admit: "size_lt:100", ..DEFAULTS };
+    let first = open(&scratch, settings.clone());
+    let lease = first.new_lease("/w");
+    put(&first, &lease, "filled", &body("f", 40));
+    let spilled = put(&first, &lease, "large", &body("l", 60));
+    assert!(Path::new(&spilled).starts_with(scratch.0.join("disk")));
+    assert_eq!(std::fs::read_dir(scratch.0.join("disk/a")).unwrap().count(), 1);
+    first.release(&lease);
+    assert!(Path::new(&spilled).exists(), "an admitted spill was dropped");
+    drop(first);
+
+    let second = open(&scratch, settings);
+
+    assert!(get(&second, "large").is_some(), "the admitted spill did not survive the restart");
+}
