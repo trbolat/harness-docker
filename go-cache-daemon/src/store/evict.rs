@@ -178,10 +178,14 @@ impl Locked<'_> {
                 }
                 self.count_disk_write(written);
                 if !was_recorded {
-                    let worktrees: Vec<String> =
-                        self.entries.get(&action).map(|e| e.worktrees.iter().cloned().collect()).unwrap_or_default();
-                    for worktree in worktrees {
-                        self.append_worktree_action(&worktree, action);
+                    let roots: Vec<_> = self
+                        .entries
+                        .get(&action)
+                        .map(|entry| entry.worktrees.iter().copied().collect())
+                        .unwrap_or_default();
+                    for root in roots {
+                        let worktree = self.roots.path(root).to_owned();
+                        self.append_worktree_action(Some(root), &worktree, action);
                     }
                 }
             }

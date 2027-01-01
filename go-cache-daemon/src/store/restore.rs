@@ -105,17 +105,16 @@ impl Locked<'_> {
                     continue;
                 }
             };
-            let mut named_restored = false;
-            for action in actions {
-                if let Some(entry) = self.entries.get_mut(&action) {
-                    entry.worktrees.insert(root.clone());
-                    named_restored = true;
-                }
-            }
-            if named_restored {
-                self.worktree_logs.insert(root, path);
-            } else {
+            let restored: Vec<_> = actions.into_iter().filter(|action| self.entries.contains_key(action)).collect();
+            if restored.is_empty() {
                 files::remove(&path);
+                continue;
+            }
+            let root_id = self.roots.intern(&root);
+            self.roots.set_log(root_id, path);
+            for action in restored {
+                let entry = self.entries.get_mut(&action).expect("the action was restored");
+                entry.worktrees.insert(root_id);
             }
         }
         Ok(())

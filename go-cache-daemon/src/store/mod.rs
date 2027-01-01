@@ -17,6 +17,7 @@ mod softcap;
 mod state;
 mod tier;
 mod types;
+mod worktrees;
 
 use std::io;
 use std::path::PathBuf;

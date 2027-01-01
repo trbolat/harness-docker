@@ -1,6 +1,8 @@
 use std::io;
+use std::path::Path;
 
 use super::state::Locked;
+use super::worktrees::RootId;
 use super::{ActionId, Lease, OutputId, Store};
 use crate::files;
 
@@ -55,29 +57,44 @@ impl Locked<'_> {
     /// Keeps the recorded worktrees current, so the hint still knows who uses
     /// the entry after a restart.
     pub(super) fn join_worktree(&mut self, action: ActionId, worktree: &str) {
-        let Some(entry) = self.entries.get_mut(&action) else { return };
-        if !entry.worktrees.insert(worktree.to_owned()) {
+        if !self.entries.contains_key(&action) {
             return;
         }
-        if entry.recorded {
-            self.append_worktree_action(worktree, action);
+        let root = self.roots.intern(worktree);
+        let entry = self.entries.get_mut(&action).expect("the entry stays indexed");
+        if !entry.worktrees.insert(root) {
+            return;
+        }
+        let recorded = entry.recorded;
+        if recorded {
+            self.append_worktree_action(Some(root), worktree, action);
         }
     }
 
-    pub(super) fn append_worktree_action(&mut self, worktree: &str, action: ActionId) {
-        if let Some(path) = self.worktree_logs.get(worktree).cloned() {
-            match self.store.disk.append_log(&path, action) {
-                Ok(written) => self.count_disk_append(written),
-                Err(error) => eprintln!("write the log of {worktree}: {error}"),
-            }
-            return;
+    pub(super) fn append_worktree_action(&mut self, root: Option<RootId>, worktree: &str, action: ActionId) -> bool {
+        if let Some(path) = root.and_then(|id| self.roots.log(id).map(Path::to_path_buf)) {
+            return match self.store.disk.append_log(&path, action) {
+                Ok(written) => {
+                    self.count_disk_append(written);
+                    true
+                }
+                Err(error) => {
+                    eprintln!("write the log of {worktree}: {error}");
+                    false
+                }
+            };
         }
         match self.store.disk.create_log(worktree, action) {
             Ok((path, written)) => {
-                self.worktree_logs.insert(worktree.to_owned(), path);
                 self.count_disk_write(written);
+                let root = root.unwrap_or_else(|| self.roots.intern(worktree));
+                self.roots.set_log(root, path);
+                true
             }
-            Err(error) => eprintln!("write the log of {worktree}: {error}"),
+            Err(error) => {
+                eprintln!("write the log of {worktree}: {error}");
+                false
+            }
         }
     }
 }

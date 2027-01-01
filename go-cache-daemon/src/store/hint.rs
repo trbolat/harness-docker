@@ -31,13 +31,18 @@ impl Store {
 
 impl Locked<'_> {
     fn forget_worktree(&mut self, root: &str) -> HintResult {
+        let Some(root_id) = self.roots.lookup(root) else { return HintResult::default() };
         let mut hint_result = HintResult::default();
         let mut affected: HashMap<OutputId, i64> = HashMap::new();
-        let used_here: Vec<ActionId> =
-            self.entries.iter().filter(|(_, e)| e.worktrees.contains(root)).map(|(action, _)| *action).collect();
+        let used_here: Vec<ActionId> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.worktrees.contains(&root_id))
+            .map(|(action, _)| *action)
+            .collect();
         for action in used_here {
             let Some(entry) = self.entries.get_mut(&action) else { continue };
-            entry.worktrees.remove(root);
+            entry.worktrees.remove(&root_id);
             if !entry.worktrees.is_empty() {
                 hint_result.kept_shared += 1;
                 continue;
@@ -48,7 +53,7 @@ impl Locked<'_> {
             hint_result.dropped += 1;
             self.detach(action);
         }
-        if let Some(path) = self.worktree_logs.remove(root) {
+        if let Some(path) = self.roots.forget(root_id) {
             files::remove(&path);
         }
         // Bytes counts the outputs that no other entry keeps alive.

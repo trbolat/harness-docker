@@ -1,12 +1,12 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
-use std::path::PathBuf;
 use std::sync::{Condvar, MutexGuard};
 
 use super::hardcap::{HardCapEpisode, StoreEvent};
 use super::queue::Queue;
 use super::softcap::SoftCapExcess;
 use super::types::{IdMap, IdSet};
+use super::worktrees::{RootId, WorktreeRoots};
 use super::{ActionId, Counters, OutputId, Store};
 
 /// One action: what the go command asks for by key.
@@ -16,7 +16,7 @@ pub(super) struct Entry {
     pub serial: u64,
     pub output: OutputId,
     pub put_time: i64,
-    pub worktrees: BTreeSet<String>,
+    pub worktrees: BTreeSet<RootId>,
     /// The action's metadata is on disk.
     pub recorded: bool,
 }
@@ -60,7 +60,7 @@ pub(super) struct State {
     pub over_soft: SoftCapExcess,
     pub write_backs: u32,
     pub disk_cleanup_held: bool,
-    pub worktree_logs: HashMap<String, PathBuf>,
+    pub roots: WorktreeRoots,
     pub hard_cap_episode: Option<HardCapEpisode>,
     pub events: Vec<StoreEvent>,
     pub counters: Counters,
@@ -82,7 +82,7 @@ impl State {
             over_soft: SoftCapExcess::new(ram_soft_cap),
             write_backs: 0,
             disk_cleanup_held: false,
-            worktree_logs: HashMap::new(),
+            roots: WorktreeRoots::default(),
             hard_cap_episode: None,
             events: Vec::new(),
             counters: Counters::default(),
