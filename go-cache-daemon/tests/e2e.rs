@@ -500,6 +500,42 @@ fn supervise_check_refuses_what_the_daemon_refuses() {
     assert_eq!(code, 2);
 }
 
+#[test]
+fn client_check_refuses_what_the_client_refuses() {
+    let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    for client_args in [
+        words("client --socket s --fallback-dir f --log-dir l --rpc-timeout -1s"),
+        words("client --socket s --fallback-dir f --log-dir l --rpc-timeout 10"),
+    ] {
+        let check_args: Vec<String> = ["client".to_owned(), "--check".to_owned()]
+            .into_iter()
+            .chain(client_args.iter().skip(1).cloned())
+            .collect();
+        let client_result = exit_and_stderr(BINARY, &client_args);
+        let check_result = exit_and_stderr(BINARY, &check_args);
+
+        assert_eq!(check_result, client_result, "{client_args:?}");
+    }
+
+    let fresh = Scratch::new();
+    let flags = [
+        ("socket", fresh.socket()),
+        ("fallback-dir", fresh.path("fallback")),
+        ("rpc-timeout", "2s".into()),
+        ("log-dir", fresh.path("log")),
+    ];
+    let valid_args: Vec<String> = ["client".to_owned(), "--check".to_owned()]
+        .into_iter()
+        .chain(command_line("client", &flags).into_iter().skip(1))
+        .collect();
+    assert_eq!(exit_and_stderr(BINARY, &valid_args), (0, String::new()));
+    assert!(!fresh.0.join("log").exists());
+
+    let (code, out) = exit_and_stderr(BINARY, &["client".to_owned(), "--check".to_owned()]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("--socket is required"), "{out}");
+}
+
 fn fallback_events(scratch: &Scratch) -> Vec<go_cache_daemon::json::Value> {
     events_named(Path::new(&scratch.path("log")), "fallback")
 }

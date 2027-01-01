@@ -24,10 +24,17 @@ if [[ "${GO_CACHE_DAEMON:-}" == yes ]]; then
     --fallback-dir "$go_cache_daemon_fallback_dir"
     --log-dir "${GO_CACHE_DAEMON_LOG_DIR:?GO_CACHE_DAEMON_LOG_DIR must be set when GO_CACHE_DAEMON=yes}"
   )
+  go_cache_daemon_client_flags=(
+    --socket "${GO_CACHE_DAEMON_SOCKET:?GO_CACHE_DAEMON_SOCKET must be set when GO_CACHE_DAEMON=yes}"
+    --fallback-dir "$go_cache_daemon_fallback_dir"
+    --rpc-timeout "${GO_CACHE_DAEMON_RPC_TIMEOUT:?GO_CACHE_DAEMON_RPC_TIMEOUT must be set when GO_CACHE_DAEMON=yes}"
+    --log-dir "${GO_CACHE_DAEMON_LOG_DIR:?GO_CACHE_DAEMON_LOG_DIR must be set when GO_CACHE_DAEMON=yes}"
+  )
   install -d -o "$HOST_USER" -g "$HOST_USER" /tmp/go-cache-daemon \
     "$GO_CACHE_DAEMON_RAM_DIR" "$go_cache_daemon_fallback_dir" \
     "$GO_CACHE_DAEMON_DISK_DIR" "$GO_CACHE_DAEMON_LOG_DIR"
   gosu "$HOST_USER" /usr/local/bin/go-cache-daemon supervise --check "${go_cache_daemon_flags[@]}"
+  gosu "$HOST_USER" /usr/local/bin/go-cache-daemon client --check "${go_cache_daemon_client_flags[@]}"
   gosu "$HOST_USER" /usr/local/bin/go-cache-daemon supervise "${go_cache_daemon_flags[@]}" &
   go_cache_daemon_supervisor_pid=$!
 fi

@@ -58,6 +58,10 @@ if [[ "${1:-}" == supervise && "${2:-}" == --check && "${FAKE_CHECK_FAIL:-}" == 
   echo "go-cache-daemon: invalid value for --disk-max" >&2
   exit 1
 fi
+if [[ "${1:-}" == client && "${2:-}" == --check && "${FAKE_CLIENT_CHECK_FAIL:-}" == 1 ]]; then
+  echo "go-cache-daemon: invalid value \"10\" for flag -rpc-timeout: invalid duration \"10\"" >&2
+  exit 1
+fi
 if [[ "${1:-}" == supervise && "${2:-}" != --check && "${FAKE_SUPERVISOR_HOLD:-}" == 1 ]]; then
   # Stands in for the supervisor: it stays until SIGTERM, then spends
   # FAKE_FLUSH_SECONDS finishing the daemon's shutdown flush.
@@ -140,6 +144,7 @@ for value in '' no; do
 done
 
 expected_flags="--socket $TMP_ROOT/daemon.sock --ram-dir $TMP_ROOT/ram --ram-max 4GB --ram-hard-max 6GB --disk-dir $TMP_ROOT/disk --disk-max 20GB --admit size_lt:1MB --promote-on-disk-hit=true --watch-worktrees 10s --idle-shrink 30m --stats-interval 60s --flush-on-shutdown=true --fallback-dir $TMP_ROOT/fallback --log-dir $TMP_ROOT/log"
+expected_client_flags="--socket $TMP_ROOT/daemon.sock --fallback-dir $TMP_ROOT/fallback --rpc-timeout 10s --log-dir $TMP_ROOT/log"
 
 # With the daemon on: directories are created for the host user, the settings
 # are checked in the foreground and the supervisor starts in the background,
@@ -149,12 +154,12 @@ if run_hook "${daemon_settings[@]}" 2> "$err"; then
 else
   fail "daemon on: hook succeeds (stderr: $(cat "$err"))"
 fi
-printf '%s\n%s\n' "supervise --check $expected_flags" "supervise $expected_flags" > "$TMP_ROOT/expected-calls"
+printf '%s\n%s\n%s\n' "supervise --check $expected_flags" "client --check $expected_client_flags" "supervise $expected_flags" > "$TMP_ROOT/expected-calls"
 if diff -u "$TMP_ROOT/expected-calls" "$GOSU_LOG" > "$TMP_ROOT/calls.diff" \
    && diff -u "$TMP_ROOT/expected-calls" "$DAEMON_LOG" > "$TMP_ROOT/daemon.diff"; then
-  ok "daemon on: supervise --check then supervise with exactly the flags from the variables"
+  ok "daemon on: supervise --check, client --check then supervise with exactly the flags from the variables"
 else
-  fail "daemon on: supervise --check then supervise with exactly the flags from the variables"
+  fail "daemon on: supervise --check, client --check then supervise with exactly the flags from the variables"
   cat "$TMP_ROOT/calls.diff" "$TMP_ROOT/daemon.diff" >&2
 fi
 printf '%s\n' "-d -o tester -g tester /tmp/go-cache-daemon $TMP_ROOT/ram $TMP_ROOT/fallback $TMP_ROOT/disk $TMP_ROOT/log" > "$TMP_ROOT/expected-install"
@@ -172,7 +177,7 @@ for missing in GO_CACHE_DAEMON_SOCKET GO_CACHE_DAEMON_RAM_DIR GO_CACHE_DAEMON_RA
                GO_CACHE_DAEMON_ADMIT GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT \
                GO_CACHE_DAEMON_WATCH_WORKTREES GO_CACHE_DAEMON_IDLE_SHRINK \
                GO_CACHE_DAEMON_STATS_INTERVAL GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN \
-               GO_CACHE_DAEMON_LOG_DIR GO_CACHE_DAEMON_FALLBACK_DIR; do
+               GO_CACHE_DAEMON_LOG_DIR GO_CACHE_DAEMON_FALLBACK_DIR GO_CACHE_DAEMON_RPC_TIMEOUT; do
   filtered=()
   for kv in "${daemon_settings[@]}"; do
     [[ "${kv%%=*}" == "$missing" ]] || filtered+=("$kv")
@@ -197,6 +202,17 @@ elif grep -Fq 'go-cache-daemon: invalid value for --disk-max' <<< "$out" \
   ok "failing --check: hook fails on the check, no supervisor started"
 else
   fail "failing --check: hook fails on the check, no supervisor started (output: $out)"
+fi
+
+# A failing client check fails the start as well, with no supervisor started.
+if out=$(run_hook "${daemon_settings[@]}" FAKE_CLIENT_CHECK_FAIL=1 2>&1); then
+  fail "failing client --check: hook fails"
+elif grep -Fq 'invalid duration "10"' <<< "$out" \
+     && printf '%s\n%s\n' "supervise --check $expected_flags" "client --check $expected_client_flags" > "$TMP_ROOT/expected-client-check" \
+     && diff -u "$TMP_ROOT/expected-client-check" "$GOSU_LOG" > "$TMP_ROOT/client-check.diff"; then
+  ok "failing client --check: hook fails on the check, no supervisor started"
+else
+  fail "failing client --check: hook fails on the check, no supervisor started (output: $out)"
 fi
 
 # The command's status is the entrypoint's status, and the supervisor is told

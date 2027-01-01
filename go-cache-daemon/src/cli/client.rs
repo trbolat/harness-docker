@@ -4,6 +4,10 @@ use super::{Failure, FlagSet, Kind};
 use crate::client::Config;
 
 pub(super) fn run(args: &[String]) -> Result<(), Failure> {
+    let (check, args) = match args.split_first() {
+        Some((first, rest)) if first == "--check" => (true, rest),
+        _ => (false, args),
+    };
     let mut flags = FlagSet::new(
         "client",
         &[
@@ -27,6 +31,9 @@ pub(super) fn run(args: &[String]) -> Result<(), Failure> {
         inject_get_err: flags.boolean("inject-get-err"),
         inject_put_err: flags.boolean("inject-put-err"),
     };
+    if check {
+        return Ok(());
+    }
     crate::client::run(config, BufReader::with_capacity(64 << 10, std::io::stdin().lock()))?;
     Ok(())
 }

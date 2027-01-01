@@ -430,8 +430,27 @@ print_toolchain_summary() {
   [[ -z "$slackcli_mount" ]] || printf '          %s\n' "$slackcli_mount"
 }
 
+# Mirrors Go's quoted.Split of GOCACHEPROG: a word with whitespace or quotes
+# is wrapped in single or double quotes, and one with both cannot be written.
+go_cache_daemon_quote_word() {
+  local word="$1"
+  case "$word" in
+    *" "*|*$'\t'*|*$'\n'*|*$'\r'*|*"'"*|*'"'*)
+      if [[ "$word" != *"'"* ]]; then
+        printf "'%s'" "$word"
+      elif [[ "$word" != *'"'* ]]; then
+        printf '"%s"' "$word"
+      else
+        echo "Error: GOCACHEPROG argument contains both single and double quotes: $word" >&2
+        return 1
+      fi ;;
+    *) printf '%s' "$word" ;;
+  esac
+}
+
 toolchain_compose_go_cache_daemon_env() {
   local quote daemon_socket daemon_fallback daemon_rpc_timeout daemon_log_dir entry value
+  local client_command="" client_word quoted_word
   quote="'"
   printf '%s' $'\n      GO_CACHE_DAEMON: \'yes\''
   # The client gets these on its GOCACHEPROG command line and the rest of the
@@ -440,6 +459,11 @@ toolchain_compose_go_cache_daemon_env() {
   daemon_fallback=/tmp/go-cache-daemon/fallback
   daemon_rpc_timeout="${GO_CACHE_DAEMON_RPC_TIMEOUT:-10s}"
   daemon_log_dir="${GO_CACHE_DAEMON_LOG_DIR:-$HOST_HOME/.cache/go-cache-daemon/log}"
+  for client_word in /usr/local/bin/go-cache-daemon client --socket "$daemon_socket" \
+    --fallback-dir "$daemon_fallback" --rpc-timeout "$daemon_rpc_timeout" --log-dir "$daemon_log_dir"; do
+    if ! quoted_word=$(go_cache_daemon_quote_word "$client_word"); then return 1; fi
+    if [[ -z "$client_command" ]]; then client_command="$quoted_word"; else client_command+=" $quoted_word"; fi
+  done
   for entry in \
     "GO_CACHE_DAEMON_SOCKET=$daemon_socket" \
     "GO_CACHE_DAEMON_RAM_DIR=/tmp/go-cache-daemon/ram" \
@@ -456,7 +480,7 @@ toolchain_compose_go_cache_daemon_env() {
     "GO_CACHE_DAEMON_LOG_DIR=$daemon_log_dir" \
     "GO_CACHE_DAEMON_FALLBACK_DIR=$daemon_fallback" \
     "GO_CACHE_DAEMON_RPC_TIMEOUT=$daemon_rpc_timeout" \
-    "GOCACHEPROG=/usr/local/bin/go-cache-daemon client --socket $daemon_socket --fallback-dir $daemon_fallback --rpc-timeout $daemon_rpc_timeout --log-dir $daemon_log_dir"
+    "GOCACHEPROG=$client_command"
   do
     value="${entry#*=}"
     printf '%s' $'\n      '"${entry%%=*}"': '"'${value//$quote/$quote$quote}'"
