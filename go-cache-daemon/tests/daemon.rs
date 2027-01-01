@@ -18,6 +18,16 @@ use support::{
 };
 
 #[test]
+fn the_stats_answer_carries_the_kernel_write_bytes() {
+    let scratch = Scratch::new();
+    let daemon = Daemon::start(&scratch, &[]);
+    let stats = daemon.stats();
+    let kernel_write_bytes = stats.field("kernel_write_bytes").expect("kernel_write_bytes in the stats answer");
+    assert!(kernel_write_bytes.int("kernel_write_bytes").unwrap() >= 0);
+    daemon.shutdown();
+}
+
+#[test]
 fn a_slow_request_does_not_delay_the_others_of_its_connection() {
     let scratch = Scratch::new();
     let daemon = Daemon::start(&scratch, &[("inject-delay", "200ms")]);

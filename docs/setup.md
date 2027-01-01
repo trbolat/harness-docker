@@ -468,9 +468,15 @@ container-a
   stale RAM removed 1 (48.0MB)
   client fallbacks  3 (daemon_gone: 2, ram_dir_write_failed: 1)
   disk written      562.0MB
+  kernel written    1.2GB
   hit rate          90.5% of 1050 gets (RAM 900, disk 50, misses 100)
   malformed lines   4
 ```
+
+`disk written` is the file content the daemon wrote; `kernel written` is what
+the block layer was charged for it, including per-file overhead (`write_bytes`
+of `/proc/self/io`), and is the one to compare when judging SSD writes. A
+window without that field in its stats lines shows `not recorded` instead of 0.
 
 `docker stop` lets the daemon flush, within 30 s: with the daemon on the
 controller sets `TINI_KILL_PROCESS_GROUP=1` and `stop_grace_period: 30s` on the

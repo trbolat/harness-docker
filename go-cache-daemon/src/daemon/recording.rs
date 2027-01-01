@@ -7,6 +7,7 @@ use std::time::Duration;
 use super::Daemon;
 use super::background::Background;
 use crate::json::Object;
+use crate::metrics::kernel_write_bytes;
 use crate::timestamp::now_unix_nanos;
 
 pub(super) fn start(daemon: Arc<Daemon>, sample_every: Duration) -> Background {
@@ -19,6 +20,18 @@ pub(super) fn start(daemon: Arc<Daemon>, sample_every: Duration) -> Background {
 
 impl Daemon {
     pub fn record_stats(&self) {
+        if let Err(error) = self.append_stats_line() {
+            eprintln!("stats log: {error}");
+        }
+    }
+
+    fn append_stats_line(&self) -> Result<(), String> {
+        let line = self.stats_line()?;
+        self.stats_log.append(&line).map_err(|error| error.to_string())
+    }
+
+    fn stats_line(&self) -> Result<String, String> {
+        let kernel_write_bytes = kernel_write_bytes().map_err(|error| format!("process: {error}"))?;
         let store = self.store.snapshot();
         // The sessions mutex is held only to read the activity, never while
         // the line is appended.
@@ -40,6 +53,7 @@ impl Daemon {
         object.int("spill_bytes", store.counters.spill_bytes);
         object.int("disk_bytes", store.disk_bytes);
         object.int("disk_bytes_written", store.counters.disk_bytes_written);
+        object.int("kernel_write_bytes", kernel_write_bytes);
         object.int("hits_ram", store.counters.hits_ram);
         object.int("hits_disk", store.counters.hits_disk);
         object.int("misses", store.counters.misses);
@@ -47,9 +61,6 @@ impl Daemon {
         object.int("connections", connections);
         object.int("connections_total", connections_total);
         object.int("rpc_errors", rpc_errors);
-        let line = object.line();
-        if let Err(error) = self.stats_log.append(&line) {
-            eprintln!("stats log: {error}");
-        }
+        Ok(object.line())
     }
 }

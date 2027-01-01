@@ -129,6 +129,7 @@ fn the_daemon_logs_its_settings_its_stats_and_its_exit() {
         "spill_bytes",
         "disk_bytes",
         "disk_bytes_written",
+        "kernel_write_bytes",
         "hits_ram",
         "hits_disk",
         "misses",

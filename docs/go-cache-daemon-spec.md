@@ -265,13 +265,16 @@ The daemon and every client append to `<log dir>/<container hostname>/` in
 Unix nanoseconds times:
 
 - `stats.jsonl`: one line after every `GO_CACHE_DAEMON_STATS_INTERVAL`, plus
-  one after the shutdown flush, with these 19 fields in this order: `t`,
+  one after the shutdown flush, with these 20 fields in this order: `t`,
   `run_started` (the `t` of the daemon's `start` event, which tells the runs of
   a restarted daemon apart), `ram_bytes`, `ram_peak_bytes`, `ram_soft_max`,
   `ram_hard_max`, `ram_over_soft_seconds`, `ram_hard_peak_bytes`,
-  `spill_count`, `spill_bytes`, `disk_bytes`, `disk_bytes_written`, `hits_ram`,
-  `hits_disk`, `misses`, `pinned_bytes`, `connections`, `connections_total`,
-  `rpc_errors`.
+  `spill_count`, `spill_bytes`, `disk_bytes`, `disk_bytes_written`,
+  `kernel_write_bytes`, `hits_ram`, `hits_disk`, `misses`, `pinned_bytes`,
+  `connections`, `connections_total`, `rpc_errors`. `disk_bytes_written` is the
+  file content the daemon wrote; `kernel_write_bytes` is `write_bytes` from
+  `/proc/self/io`, what the block layer was charged including per-file
+  overhead, and is the figure to compare when judging SSD writes.
 - `events*.jsonl`: state changes, one whole JSON line per `write` on an
   `O_APPEND` file. Every line starts with the envelope `t`, `src` (`daemon`,
   `client` or `supervisor`), `pid`, `event`, followed by the event's fields:
@@ -301,7 +304,7 @@ one file per writer.
 
 `go-cache-daemon report --log-dir <dir> --since 24h --until now` reads them and
 prints one block per container: uptime, restarts and exit causes, peak RAM,
-spill, fallbacks, disk bytes written and hit rate.
+spill, fallbacks, disk bytes written, kernel write bytes and hit rate.
 
 The report's window is `[since, until)`: `--since` is tried as a positive
 duration first (there is no day unit; use `168h`) and otherwise as an RFC 3339
@@ -333,7 +336,9 @@ per run the last `ram_peak_bytes` when it grew inside the window, otherwise the
 largest `ram_bytes` inside it when the peak may be older than the window; the
 row shows the largest run and the caps of the last line read, or `no stats`
 when the window has none. Time over the soft cap is the growth of
-`ram_over_soft_seconds`.
+`ram_over_soft_seconds`. A stats line written before `kernel_write_bytes`
+existed lacks it and stays valid; a window with none recorded shows
+`not recorded` for that row.
 
 ## Pruned options
 

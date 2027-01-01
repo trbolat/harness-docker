@@ -10,7 +10,7 @@ pub struct Process {
     cpu_seconds: f64,
     rss_bytes: i64,
     hwm_bytes: i64,
-    io_write_bytes: i64,
+    kernel_write_bytes: i64,
 }
 
 impl Process {
@@ -19,7 +19,7 @@ impl Process {
             cpu_seconds: cpu_seconds()?,
             rss_bytes: proc_field("/proc/self/status", "VmRSS")? << 10,
             hwm_bytes: proc_field("/proc/self/status", "VmHWM")? << 10,
-            io_write_bytes: proc_field("/proc/self/io", "write_bytes")?,
+            kernel_write_bytes: kernel_write_bytes()?,
         })
     }
 
@@ -27,8 +27,12 @@ impl Process {
         object.float("daemon_cpu_seconds", self.cpu_seconds);
         object.int("daemon_rss_bytes", self.rss_bytes);
         object.int("daemon_hwm_bytes", self.hwm_bytes);
-        object.int("daemon_io_write_bytes", self.io_write_bytes);
+        object.int("kernel_write_bytes", self.kernel_write_bytes);
     }
+}
+
+pub fn kernel_write_bytes() -> io::Result<i64> {
+    proc_field("/proc/self/io", "write_bytes")
 }
 
 fn cpu_seconds() -> io::Result<f64> {

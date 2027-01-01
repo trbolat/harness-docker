@@ -26,6 +26,7 @@ pub struct Summary {
     stale_ram_bytes: i64,
     fallbacks: BTreeMap<String, i64>,
     disk_bytes_written: i64,
+    kernel_write_bytes: Option<i64>,
     hits_ram: i64,
     hits_disk: i64,
     misses: i64,
@@ -72,13 +73,16 @@ impl Summary {
     /// The counters start at zero with every run, so a run adds what they grew
     /// by since its last line before the window.
     fn add_run(&mut self, run: &[&StatsLine], window: &Window) {
-        let before = run.iter().rfind(|line| line.t < window.since);
+        let before = run.iter().rfind(|line| line.t < window.since).copied();
         let inside: Vec<&&StatsLine> = run.iter().filter(|line| window.contains(line.t)).collect();
         let Some(last) = inside.last() else { return };
-        let growth = |counter: fn(&StatsLine) -> i64| counter(last) - before.map_or(0, |line| counter(line));
+        let growth = |counter: fn(&StatsLine) -> i64| counter(last) - before.map_or(0, counter);
         self.spill_count += growth(|line| line.spill_count);
         self.spill_bytes += growth(|line| line.spill_bytes);
         self.disk_bytes_written += growth(|line| line.disk_bytes_written);
+        if let Some(kernel_write_bytes) = kernel_write_growth(last, before) {
+            *self.kernel_write_bytes.get_or_insert(0) += kernel_write_bytes;
+        }
         self.hits_ram += growth(|line| line.hits_ram);
         self.hits_disk += growth(|line| line.hits_disk);
         self.misses += growth(|line| line.misses);
@@ -93,6 +97,14 @@ impl Summary {
         };
         let bytes = self.ram.as_ref().map_or(peak, |ram| ram.bytes.max(peak));
         self.ram = Some(RamPeak { bytes, soft_max: last.ram_soft_max, hard_max: last.ram_hard_max });
+    }
+}
+
+fn kernel_write_growth(last: &StatsLine, before: Option<&StatsLine>) -> Option<i64> {
+    let last = last.kernel_write_bytes?;
+    match before {
+        None => Some(last),
+        Some(line) => line.kernel_write_bytes.map(|before| last - before),
     }
 }
 
@@ -167,6 +179,13 @@ impl Display for Summary {
             ("stale RAM removed", format!("{} ({})", self.stale_ram_removals, bytesize::format(self.stale_ram_bytes))),
             ("client fallbacks", total_by_cause(fallbacks)),
             ("disk written", bytesize::format(self.disk_bytes_written)),
+            (
+                "kernel written",
+                match self.kernel_write_bytes {
+                    Some(bytes) => bytesize::format(bytes),
+                    None => "not recorded".into(),
+                },
+            ),
             ("hit rate", self.hit_rate()),
             ("malformed lines", self.malformed.to_string()),
         ] {

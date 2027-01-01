@@ -26,6 +26,7 @@ fn stats_line(
     spill_files: i64,
     spill_bytes: i64,
     disk_written: i64,
+    kernel_written: Option<i64>,
     hits_ram: i64,
     hits_disk: i64,
     misses: i64,
@@ -43,6 +44,9 @@ fn stats_line(
     object.int("spill_bytes", spill_bytes);
     object.int("disk_bytes", disk_written);
     object.int("disk_bytes_written", disk_written);
+    if let Some(bytes) = kernel_written {
+        object.int("kernel_write_bytes", bytes);
+    }
     object.int("hits_ram", hits_ram);
     object.int("hits_disk", hits_disk);
     object.int("misses", misses);
@@ -125,6 +129,7 @@ fn a_window_is_summed_up_per_container() {
         10,
         10 * MIB,
         GIB,
+        None,
         1000,
         100,
         100,
@@ -138,12 +143,13 @@ fn a_window_is_summed_up_per_container() {
         12,
         30 * MIB,
         GIB + GIB / 2,
+        None,
         1400,
         120,
         180,
     ));
     stats.push_str("{\"t\":broken\n");
-    stats.push_str(&stats_line(at(base, 1900), at(base, 1801), GIB, GIB, 0.0, 0, 0, 10 * MIB, 100, 0, 10));
+    stats.push_str(&stats_line(at(base, 1900), at(base, 1801), GIB, GIB, 0.0, 0, 0, 10 * MIB, None, 100, 0, 10));
     stats.push_str(&stats_line(
         at(base, 3590),
         at(base, 1801),
@@ -153,6 +159,7 @@ fn a_window_is_summed_up_per_container() {
         1,
         5 * MIB,
         50 * MIB,
+        None,
         500,
         30,
         20,
@@ -166,6 +173,7 @@ fn a_window_is_summed_up_per_container() {
         9,
         9 * MIB,
         90 * MIB,
+        None,
         900,
         90,
         90,
@@ -253,6 +261,7 @@ container-a
   stale RAM removed 2 (6.0MB)
   client fallbacks  3 (daemon_gone: 2, ram_dir_write_failed: 1)
   disk written      562.0MB
+  kernel written    not recorded
   hit rate          90.5% of 1050 gets (RAM 900, disk 50, misses 100)
   malformed lines   4
 
@@ -270,10 +279,33 @@ container-b
   stale RAM removed 0 (0 bytes)
   client fallbacks  0
   disk written      0 bytes
+  kernel written    not recorded
   hit rate          no gets
   malformed lines   0
 ";
     assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn kernel_writes_are_summed_across_runs() {
+    let scratch = Scratch::new();
+    let log = scratch.path("log");
+    let container = Path::new(&log).join("container-a");
+    std::fs::create_dir_all(&container).unwrap();
+    let base = parse_rfc3339("2027-01-01T00:00:00Z").unwrap();
+
+    let mut stats = String::new();
+    stats.push_str(&stats_line(at(base, -60), at(base, -600), GIB, GIB, 0.0, 0, 0, 10 * MIB, Some(2 * GIB), 0, 0, 0));
+    stats.push_str(&stats_line(at(base, 60), at(base, -600), GIB, GIB, 0.0, 0, 0, 20 * MIB, Some(4 * GIB), 0, 0, 0));
+    stats.push_str(&stats_line(at(base, 120), at(base, 100), GIB, GIB, 0.0, 0, 0, MIB, Some(512 * MIB), 0, 0, 0));
+    stats.push_str(&stats_line(at(base, 180), at(base, 100), GIB, GIB, 0.0, 0, 0, 2 * MIB, Some(2 * GIB), 0, 0, 0));
+    std::fs::write(container.join("stats.jsonl"), stats).unwrap();
+
+    let out = report(&log, "2027-01-01T00:00:00Z", "2027-01-01T01:00:00Z");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    // The first run grew by 2GB inside the window and the second wrote 2GB.
+    assert!(stdout.contains("  kernel written    4.0GB\n"), "{stdout}");
 }
 
 #[test]
