@@ -395,6 +395,67 @@ fn an_accept_error_flushes_before_the_daemon_exits() {
 }
 
 #[test]
+fn a_client_falls_back_when_connecting_exceeds_the_deadline() {
+    use std::os::fd::AsRawFd;
+
+    unsafe extern "C" {
+        fn listen(fd: i32, backlog: i32) -> i32;
+    }
+
+    let scratch = Scratch::new();
+    let listener = UnixListener::bind(scratch.socket()).unwrap();
+    assert_eq!(unsafe { listen(listener.as_raw_fd(), 1) }, 0);
+    let mut fillers = Vec::new();
+    for _ in 0..16 {
+        let socket = scratch.socket();
+        fillers.push(std::thread::spawn(move || UnixStream::connect(socket)));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+
+    let start = Instant::now();
+    let mut child = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.socket(),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "300ms",
+            "--log-dir",
+            &scratch.path("log"),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the client hung on connect for {:?}", start.elapsed());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let output = child.wait_with_output().unwrap();
+    assert!(status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    let fallbacks = events_named(Path::new(&scratch.path("log")), "fallback");
+    assert_eq!(fallbacks.len(), 1);
+    assert_eq!(fallbacks[0].string("reason").unwrap(), "rpc_timeout");
+    assert_eq!(fallbacks[0].string("op").unwrap(), "hello");
+    drop(listener);
+    for filler in fillers {
+        let _ = filler.join();
+    }
+}
+
+#[test]
 fn a_silent_daemon_times_out_and_a_closed_one_is_lost() {
     let scratch = Scratch::new();
     let listener = UnixListener::bind(scratch.socket()).unwrap();

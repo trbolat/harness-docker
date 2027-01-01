@@ -90,11 +90,15 @@ impl Client {
             worktree: files::path_text(worktree_of(&cwd))?,
             session: std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
         };
-        let greeted = Conn::dial(&config.socket, Some(config.rpc_timeout))
-            .map_err(|e| CallError::Unreachable(format!("dial {}: {e}", config.socket.display())))
+        let deadline = Instant::now() + config.rpc_timeout;
+        let greeted = Conn::dial_before(&config.socket, Some(config.rpc_timeout), Some(deadline))
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::TimedOut => CallError::TimedOut(format!("dial {}: {e}", config.socket.display())),
+                _ => CallError::Unreachable(format!("dial {}: {e}", config.socket.display())),
+            })
             .and_then(|daemon| {
                 let response = daemon
-                    .ask(Request { op: Op::Hello, hello: Some(hello), ..Default::default() })
+                    .ask_before(Request { op: Op::Hello, hello: Some(hello), ..Default::default() }, Some(deadline))
                     .map_err(|cause| match cause {
                         CallError::Refused(message) => CallError::Unreachable(message),
                         other => other,

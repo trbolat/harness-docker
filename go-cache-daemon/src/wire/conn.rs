@@ -74,7 +74,14 @@ struct Pending {
 
 impl Conn {
     pub fn dial(socket: &Path, rpc_timeout: Option<Duration>) -> io::Result<Conn> {
-        let writer = UnixStream::connect(socket)?;
+        let deadline = rpc_timeout.map(|rpc_timeout| Instant::now() + rpc_timeout);
+        Conn::dial_before(socket, rpc_timeout, deadline)
+    }
+
+    /// Connects and starts the response readers, giving up on the connect once
+    /// `deadline` passes.
+    pub fn dial_before(socket: &Path, rpc_timeout: Option<Duration>, deadline: Option<Instant>) -> io::Result<Conn> {
+        let writer = connect_before(socket, deadline)?;
         // Releases a write the daemon is not reading.
         writer.set_write_timeout(rpc_timeout)?;
         let reader = writer.try_clone()?;
@@ -95,7 +102,11 @@ impl Conn {
     }
 
     /// `done` runs on whichever thread learns the reply.
-    pub fn call(&self, mut request: Request, done: impl FnOnce(Reply) + Send + 'static) {
+    pub fn call(&self, request: Request, done: impl FnOnce(Reply) + Send + 'static) {
+        self.call_before(request, None, done);
+    }
+
+    fn call_before(&self, mut request: Request, deadline: Option<Instant>, done: impl FnOnce(Reply) + Send + 'static) {
         let shared = &self.shared;
         {
             let mut calls = shared.calls.lock().unwrap();
@@ -105,7 +116,7 @@ impl Conn {
             }
             calls.last_id += 1;
             request.id = calls.last_id;
-            let deadline = shared.rpc_timeout.map(|rpc_timeout| Instant::now() + rpc_timeout);
+            let deadline = deadline.or_else(|| shared.rpc_timeout.map(|rpc_timeout| Instant::now() + rpc_timeout));
             calls.pending.insert(request.id, Pending { deadline, done: Box::new(done) });
         }
         let line = request.encode();
@@ -124,8 +135,13 @@ impl Conn {
     }
 
     pub fn ask(&self, request: Request) -> Reply {
+        self.ask_before(request, None)
+    }
+
+    /// Asks with an explicit deadline instead of one measured from the call.
+    pub fn ask_before(&self, request: Request, deadline: Option<Instant>) -> Reply {
         let (sender, receiver) = mpsc::sync_channel(1);
-        self.call(request, move |reply| {
+        self.call_before(request, deadline, move |reply| {
             // The receiver waits for exactly this one send.
             let _ = sender.send(reply);
         });
@@ -140,6 +156,26 @@ impl Conn {
     pub fn wait_closed(&self) {
         let closed = self.shared.closed.lock().unwrap();
         drop(self.shared.ended.wait_while(closed, |closed| !*closed).unwrap());
+    }
+}
+
+fn connect_before(socket: &Path, deadline: Option<Instant>) -> io::Result<UnixStream> {
+    let Some(deadline) = deadline else { return UnixStream::connect(socket) };
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(io::Error::new(io::ErrorKind::TimedOut, "connect deadline passed"));
+    }
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let path = socket.to_path_buf();
+    thread::Builder::new().spawn(move || {
+        let _ = sender.send(UnixStream::connect(&path));
+    })?;
+    match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(connected) => connected,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            Err(io::Error::new(io::ErrorKind::TimedOut, format!("connect to {} timed out", socket.display())))
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::other("connect thread ended")),
     }
 }
 
