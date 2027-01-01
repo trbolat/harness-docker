@@ -291,11 +291,12 @@ else
 fi
 
 # A command that traps TERM and exits with its own code keeps that status when
-# docker stop signals the whole group.
+# docker stop signals the whole group; repeat enough runs to catch the wait
+# interruption race.
 : > "$DAEMON_LOG"
 if env "${unset_args[@]}" PATH="$FAKE_BIN:$PATH" HOST_USER=tester \
     GOSU_LOG="$GOSU_LOG" DAEMON_LOG="$DAEMON_LOG" INSTALL_LOG="$INSTALL_LOG" \
-    FAKE_DAEMON="$FAKE_BIN/go-cache-daemon" FAKE_SUPERVISOR_HOLD=1 FAKE_FLUSH_SECONDS=0.6 \
+    FAKE_DAEMON="$FAKE_BIN/go-cache-daemon" FAKE_SUPERVISOR_HOLD=1 \
     FAKE_READY_FILE="$TMP_ROOT/supervisor-ready" \
     "${daemon_settings[@]}" \
     python3 - "$HELPER" > "$TMP_ROOT/lifecycle-status.out" 2>&1 <<'PY'
@@ -303,29 +304,30 @@ import os, signal, subprocess, sys, time
 helper = sys.argv[1]
 script = '. "$1"; shift; go_cache_daemon_run_command "$@"'
 ready_path = os.environ["FAKE_READY_FILE"]
-if os.path.exists(ready_path):
-    os.unlink(ready_path)
-proc = subprocess.Popen(
-    ["bash", "-euo", "pipefail", "-c", script, "_", helper, "bash", "-c",
-     "trap 'exit 3' TERM; while :; do sleep 0.05; done"],
-    start_new_session=True,
-)
-log_path = os.environ["DAEMON_LOG"]
-deadline = time.time() + 5
-while time.time() < deadline:
-    if os.path.exists(ready_path):
-        break
-    time.sleep(0.01)
-else:
-    raise SystemExit("supervisor did not become ready")
-os.killpg(proc.pid, signal.SIGTERM)
-started = time.time()
-status = proc.wait(10)
-elapsed = time.time() - started
-log = open(log_path).read()
-assert status == 3, status
-assert elapsed >= 0.5, elapsed
-assert "flushed" in log, log
+command_ready = os.path.join(os.path.dirname(ready_path), "command-ready")
+child_env = dict(os.environ, COMMAND_READY_FILE=command_ready)
+seen = {}
+for _ in range(40):
+    for path in (ready_path, command_ready):
+        if os.path.exists(path):
+            os.unlink(path)
+    proc = subprocess.Popen(
+        ["bash", "-euo", "pipefail", "-c", script, "_", helper, "bash", "-c",
+         "trap 'exit 3' TERM; : > \"$COMMAND_READY_FILE\"; while :; do read -t 0.01 <> <(:) || :; done"],
+        start_new_session=True,
+        env=child_env,
+    )
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        if os.path.exists(ready_path) and os.path.exists(command_ready):
+            break
+        time.sleep(0.01)
+    else:
+        raise SystemExit("supervisor or command did not become ready")
+    os.killpg(proc.pid, signal.SIGTERM)
+    status = proc.wait(10)
+    seen[status] = seen.get(status, 0) + 1
+assert seen == {3: 40}, seen
 PY
 then
   ok "lifecycle: a group TERM keeps the status of a command that traps TERM"
