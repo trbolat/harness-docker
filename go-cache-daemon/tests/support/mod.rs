@@ -51,7 +51,6 @@ impl Drop for Scratch {
     }
 }
 
-/// Every flag the daemon requires, as name and value.
 pub fn daemon_flags(scratch: &Scratch) -> Vec<(&'static str, String)> {
     [
         ("socket", scratch.socket()),
@@ -160,7 +159,6 @@ impl Daemon {
         std::fs::read_to_string(&self.log).unwrap()
     }
 
-    /// A clean stop, which must exit 0.
     pub fn shutdown(mut self) {
         let out = self.control("shutdown");
         assert!(out.status.success(), "shutdown: {out:?}\n{}", self.log());
@@ -271,17 +269,14 @@ fn log_lines(log_dir: &Path, prefix: &str) -> Vec<go_cache_daemon::json::Value> 
     lines
 }
 
-/// Every event of every writer in `log_dir`, merged by `t`.
 pub fn log_events(log_dir: &Path) -> Vec<go_cache_daemon::json::Value> {
     log_lines(log_dir, "events")
 }
 
-/// The events of one name in `log_dir`, whoever wrote them.
 pub fn events_named(log_dir: &Path, name: &str) -> Vec<go_cache_daemon::json::Value> {
     log_events(log_dir).into_iter().filter(|event| event.string("event").unwrap() == name).collect()
 }
 
-/// Every stats line in `log_dir`, in time order.
 pub fn log_stats(log_dir: &Path) -> Vec<go_cache_daemon::json::Value> {
     log_lines(log_dir, "stats")
 }

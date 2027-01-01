@@ -61,7 +61,6 @@ impl Daemon {
         }
     }
 
-    /// Answers a get or a put.
     pub fn serve_entry(&self, session: &Session, request: &Request) -> Result<Response, String> {
         let start = Instant::now();
         if !self.inject_delay.is_zero() {

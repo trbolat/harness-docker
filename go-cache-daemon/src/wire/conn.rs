@@ -123,7 +123,6 @@ impl Conn {
         }
     }
 
-    /// A call that waits for its reply.
     pub fn ask(&self, request: Request) -> Reply {
         let (sender, receiver) = mpsc::sync_channel(1);
         self.call(request, move |reply| {
@@ -133,7 +132,6 @@ impl Conn {
         receiver.recv().map_err(|_| CallError::Lost(LOST.to_owned()))?
     }
 
-    /// None while the connection works.
     pub fn failure(&self) -> Option<CallError> {
         self.shared.calls.lock().unwrap().failure.clone()
     }

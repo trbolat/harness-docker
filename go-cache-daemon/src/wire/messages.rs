@@ -10,7 +10,6 @@ pub enum Op {
     Stats,
     ForgetWorktree,
     Shutdown,
-    /// A request that has not been given its operation yet.
     #[default]
     Unset,
     /// What a peer sent that none of the others is.

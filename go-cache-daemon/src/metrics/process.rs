@@ -45,7 +45,6 @@ fn cpu_seconds() -> io::Result<f64> {
     Ok(ticks as f64 / USER_HZ)
 }
 
-/// The number of a "name: value [unit]" line of a proc file.
 fn proc_field(path: &str, name: &str) -> io::Result<i64> {
     let text = std::fs::read_to_string(path)?;
     let value = text

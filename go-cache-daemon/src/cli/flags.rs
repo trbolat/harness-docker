@@ -168,7 +168,6 @@ impl FlagSet {
         &self.args
     }
 
-    /// The settings the usage text shows, without the test-only flags.
     pub fn values(&self) -> BTreeMap<String, String> {
         self.flags
             .iter()

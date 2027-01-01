@@ -16,7 +16,6 @@ pub enum Admission {
     Age(i64),
     Hits(i64),
     Shared(i64),
-    /// A body smaller than this.
     SizeBelow(i64),
     AllOf(Vec<Admission>),
     Any(Vec<Admission>),
@@ -36,7 +35,6 @@ impl Admission {
         }
     }
 
-    /// A form that is not a list.
     fn parse_single(spec: &str) -> Result<Admission, String> {
         let (name, argument) = spec.split_once(':').unwrap_or((spec, ""));
         match (spec, name) {

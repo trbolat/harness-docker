@@ -95,7 +95,6 @@ fn injected_delay(flags: &FlagSet, name: &str) -> Duration {
     Duration::from_nanos(flags.duration(name).max(0).unsigned_abs())
 }
 
-/// A positive duration, or none as None.
 fn duration_or_none(flag_name: &str, text: &str) -> Result<Option<Duration>, String> {
     if text == "none" {
         return Ok(None);

@@ -105,7 +105,6 @@ impl Decoder {
         self.flush_quad(out)
     }
 
-    /// Decodes a quad that may end in padding.
     fn flush_quad(&mut self, out: &mut Vec<u8>) -> Result<(), Invalid> {
         let padding = self.quad.iter().rev().take_while(|&&b| b == b'=').count();
         if padding > 2 || self.quad[..4 - padding].contains(&b'=') {

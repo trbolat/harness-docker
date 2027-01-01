@@ -14,7 +14,7 @@ impl Background {
         Background { stop, thread: thread::spawn(move || work(stopped)) }
     }
 
-    /// Returns once the thread has.
+    /// Returns once the thread has ended.
     pub fn stop(self) {
         drop(self.stop);
         if self.thread.join().is_err() {
