@@ -49,6 +49,7 @@ struct Daemon {
     store: Store,
     stats_log: LineFile,
     events: EventLog,
+    run_started: i64,
     inject_delay: Duration,
     flags: BTreeMap<String, String>,
     stop: mpsc::Sender<Stop>,
@@ -93,12 +94,14 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     // Opened only once the socket is ours: it empties the RAM tier, which a
     // running daemon would still be serving.
     let store = Store::open(config.store).map_err(|e| format!("open the store: {e}"))?;
+    let run_started = crate::timestamp::now_unix_nanos();
     let (stop, stopped) = mpsc::channel();
     let (trim_requests, asked_trims) = trimming::channel();
     let daemon = Arc::new(Daemon {
         store,
         stats_log,
         events,
+        run_started,
         inject_delay: config.inject_delay,
         flags: config.flags,
         stop: stop.clone(),

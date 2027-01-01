@@ -5,7 +5,7 @@ use crate::timestamp::now_unix_nanos;
 
 impl Daemon {
     pub fn record_start(&self) {
-        self.events.record("start", now_unix_nanos(), |object| {
+        self.events.record("start", self.run_started, |object| {
             let mut settings = Object::new();
             for (name, value) in &self.flags {
                 settings.string(name, value);

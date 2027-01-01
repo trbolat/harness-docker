@@ -158,11 +158,13 @@ The daemon and every client append to `<log dir>/<container hostname>/` in
 Unix nanoseconds times:
 
 - `stats.jsonl`: one line after every `GO_CACHE_DAEMON_STATS_INTERVAL`, plus
-  one after the shutdown flush, with these 17 fields in this order: `t`,
-  `ram_bytes`, `ram_soft_max`, `ram_hard_max`, `ram_over_soft_seconds`,
-  `ram_hard_peak_bytes`, `spill_count`, `spill_bytes`, `disk_bytes`,
-  `disk_bytes_written`, `hits_ram`, `hits_disk`, `misses`, `pinned_bytes`,
-  `connections`, `connections_total`, `rpc_errors`.
+  one after the shutdown flush, with these 19 fields in this order: `t`,
+  `run_started` (the `t` of the daemon's `start` event, which tells the runs of
+  a restarted daemon apart), `ram_bytes`, `ram_peak_bytes`, `ram_soft_max`,
+  `ram_hard_max`, `ram_over_soft_seconds`, `ram_hard_peak_bytes`,
+  `spill_count`, `spill_bytes`, `disk_bytes`, `disk_bytes_written`, `hits_ram`,
+  `hits_disk`, `misses`, `pinned_bytes`, `connections`, `connections_total`,
+  `rpc_errors`.
 - `events*.jsonl`: state changes, one whole JSON line per `write` on an
   `O_APPEND` file. Every line starts with the envelope `t`, `src` (`daemon` or
   `client`), `pid`, `event`, followed by the event's fields:

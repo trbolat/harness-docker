@@ -157,7 +157,9 @@ fn the_daemon_logs_its_settings_its_stats_and_its_exit() {
     assert!(stats.len() >= 2, "one sampled line and the shutdown line: {}", stats.len());
     let keys = [
         "t",
+        "run_started",
         "ram_bytes",
+        "ram_peak_bytes",
         "ram_soft_max",
         "ram_hard_max",
         "ram_over_soft_seconds",
@@ -178,6 +180,7 @@ fn the_daemon_logs_its_settings_its_stats_and_its_exit() {
         let Value::Object(fields) = line else { panic!("stats line is not an object: {line:?}") };
         let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, keys);
+        assert_eq!(line.int("run_started").unwrap(), start.int("t").unwrap());
     }
 }
 

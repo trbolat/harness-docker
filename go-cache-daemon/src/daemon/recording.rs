@@ -20,11 +20,18 @@ pub(super) fn start(daemon: Arc<Daemon>, sample_every: Duration) -> Background {
 impl Daemon {
     pub fn record_stats(&self) {
         let store = self.store.snapshot();
-        let sessions = self.sessions.lock().unwrap();
-        let activity = &sessions.activity;
+        // The sessions mutex is held only to read the activity, never while
+        // the line is appended.
+        let (connections, connections_total, rpc_errors) = {
+            let sessions = self.sessions.lock().unwrap();
+            let activity = &sessions.activity;
+            (activity.clients_live, activity.clients_total, activity.rpc_errors)
+        };
         let mut object = Object::new();
         object.int("t", now_unix_nanos());
+        object.int("run_started", self.run_started);
         object.int("ram_bytes", store.ram_bytes);
+        object.int("ram_peak_bytes", store.counters.ram_peak_bytes);
         object.int("ram_soft_max", store.ram_soft_max);
         object.int("ram_hard_max", store.ram_hard_max);
         object.float("ram_over_soft_seconds", store.ram_over_soft_seconds);
@@ -37,9 +44,9 @@ impl Daemon {
         object.int("hits_disk", store.counters.hits_disk);
         object.int("misses", store.counters.misses);
         object.int("pinned_bytes", store.pinned_bytes);
-        object.int("connections", activity.clients_live);
-        object.int("connections_total", activity.clients_total);
-        object.int("rpc_errors", activity.rpc_errors);
+        object.int("connections", connections);
+        object.int("connections_total", connections_total);
+        object.int("rpc_errors", rpc_errors);
         let line = object.line();
         if let Err(error) = self.stats_log.append(&line) {
             eprintln!("stats log: {error}");
