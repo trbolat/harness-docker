@@ -166,7 +166,7 @@ impl Locked<'_> {
             self.counters.admitted_to_disk += 1;
             self.write_meta(action);
         }
-        if !pinned {
+        if !pinned && self.outputs.contains_key(&id) {
             self.drop_ram_copy(id);
         }
         self.requeue(id);

@@ -19,6 +19,7 @@ struct Settings {
     admit: &'static str,
     hint_mode: HintMode,
     promote: bool,
+    write_back_delay: Duration,
 }
 
 const DEFAULTS: Settings = Settings {
@@ -28,6 +29,7 @@ const DEFAULTS: Settings = Settings {
     admit: "all",
     hint_mode: HintMode::Drop,
     promote: true,
+    write_back_delay: Duration::ZERO,
 };
 
 /// A soft cap of 100 bytes and a hard cap of 150.
@@ -49,7 +51,7 @@ fn open_at(scratch: &Scratch, settings: Settings, run_started: i64) -> Store {
             admission: Admission::parse(settings.admit).unwrap(),
             hint_mode: settings.hint_mode,
             promote_on_disk_hit: settings.promote,
-            inject_write_back_delay: Duration::ZERO,
+            inject_write_back_delay: settings.write_back_delay,
         },
         run_started,
     )
@@ -716,4 +718,31 @@ fn a_failed_promotion_answers_the_whole_disk_path() {
     assert_eq!(std::fs::read_to_string(&hit.path).unwrap(), content);
     store.release(&lease);
     assert_eq!(get(&store, "x"), Some(content), "the failed promotion detached the disk entry");
+}
+
+#[test]
+fn an_entry_that_leaves_admission_during_a_write_back_does_not_abort() {
+    let scratch = Scratch::new();
+    let settings = Settings {
+        ram_max: 100,
+        hint_mode: HintMode::Demote,
+        admit: "size_lt:1MB",
+        write_back_delay: Duration::from_millis(200),
+        ..DEFAULTS
+    };
+    let store = open(&scratch, settings);
+    let lease = store.new_lease("/dead");
+    put(&store, &lease, "x", &body("x", 60));
+    store.release(&lease);
+
+    thread::scope(|scope| {
+        let writing_back = scope.spawn(|| store.empty_ram());
+        thread::sleep(Duration::from_millis(100));
+        let hint = store.forget_worktree("/dead");
+        assert_eq!(hint.demoted, 1);
+        writing_back.join().unwrap();
+    });
+
+    let snapshot = store.snapshot();
+    assert_eq!((snapshot.ram_bytes, snapshot.disk_bytes), (0, 0));
 }
