@@ -21,10 +21,14 @@ impl ContainerLog {
             let name = name.to_string_lossy();
             if name == "stats.jsonl" {
                 let content = read_file(&entry.path())?;
-                log.malformed += parse_lines(&content, StatsLine::parse, &mut log.stats);
+                let (stats, malformed) = parse_lines(&content, StatsLine::parse);
+                log.stats.extend(stats);
+                log.malformed += malformed;
             } else if name.starts_with("events") && name.ends_with(".jsonl") {
                 let content = read_file(&entry.path())?;
-                log.malformed += parse_lines(&content, EventLine::parse, &mut log.events);
+                let (events, malformed) = parse_lines(&content, EventLine::parse);
+                log.events.extend(events);
+                log.malformed += malformed;
             }
         }
         Ok(log)
@@ -35,8 +39,9 @@ fn read_file(path: &Path) -> io::Result<Vec<u8>> {
     std::fs::read(path).map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
 }
 
-/// Returns how many lines are malformed.
-fn parse_lines<T>(content: &[u8], parse: fn(&[u8]) -> Result<T, Error>, parsed: &mut Vec<T>) -> i64 {
+/// Returns the parsed lines and how many lines are malformed.
+fn parse_lines<T>(content: &[u8], parse: fn(&[u8]) -> Result<T, Error>) -> (Vec<T>, i64) {
+    let mut parsed = Vec::new();
     let mut malformed = 0;
     for line in content.split_inclusive(|&byte| byte == b'\n') {
         match parse(line) {
@@ -44,5 +49,5 @@ fn parse_lines<T>(content: &[u8], parse: fn(&[u8]) -> Result<T, Error>, parsed: 
             Err(_) => malformed += 1,
         }
     }
-    malformed
+    (parsed, malformed)
 }
