@@ -3,7 +3,7 @@
 
 mod support;
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
@@ -39,13 +39,9 @@ impl Passthrough {
         Passthrough { own: own_go, path }
     }
 
-    fn invoke(&self, args: &[&OsStr], gocacheprog: Option<&str>) -> Output {
-        let mut command = Command::new(&self.own);
-        command.args(args).env("PATH", &self.path).env_remove("GOCACHEPROG");
-        if let Some(value) = gocacheprog {
-            command.env("GOCACHEPROG", value);
-        }
-        let out = command.output().unwrap();
+    fn invoke(&self, args: &[&str]) -> Output {
+        let out =
+            Command::new(&self.own).args(args).env("PATH", &self.path).env("GOCACHEPROG", "prog").output().unwrap();
         assert!(out.status.success(), "{out:?}");
         out
     }
@@ -65,10 +61,6 @@ fn fields(out: &Output) -> (Vec<String>, String) {
     (args, gocacheprog.expect("a gocacheprog line"))
 }
 
-fn strings(args: &[&str]) -> Vec<OsString> {
-    args.iter().map(OsString::from).collect()
-}
-
 #[test]
 fn only_tool_and_run_lose_the_cache_program() {
     let scratch = Scratch::new();
@@ -84,19 +76,12 @@ fn only_tool_and_run_lose_the_cache_program() {
     ];
     let keeping: &[&[&str]] = &[&["build"], &["test", "run"], &["env"], &["-C", "tool", "build"], &[]];
 
-    for &args in losing {
-        let os_args = strings(args);
-        let os_refs: Vec<&OsStr> = os_args.iter().map(OsString::as_os_str).collect();
-        let (got, gocacheprog) = fields(&passthrough.invoke(&os_refs, Some("prog")));
+    let losing = losing.iter().map(|&args| (args, "<unset>"));
+    let keeping = keeping.iter().map(|&args| (args, "prog"));
+    for (args, expected) in losing.chain(keeping) {
+        let (got, gocacheprog) = fields(&passthrough.invoke(args));
         assert_eq!(got, args, "{args:?}");
-        assert_eq!(gocacheprog, "<unset>", "{args:?}");
-    }
-    for &args in keeping {
-        let os_args = strings(args);
-        let os_refs: Vec<&OsStr> = os_args.iter().map(OsString::as_os_str).collect();
-        let (got, gocacheprog) = fields(&passthrough.invoke(&os_refs, Some("prog")));
-        assert_eq!(got, args, "{args:?}");
-        assert_eq!(gocacheprog, "prog", "{args:?}");
+        assert_eq!(gocacheprog, expected, "{args:?}");
     }
 }
 

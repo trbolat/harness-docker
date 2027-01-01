@@ -11,8 +11,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use support::{
-    BINARY, Daemon, SIGKILL, SIGTERM, Scratch, Supervisor, command_line, daemon_flags, log_events, scratch_root,
-    send_signal,
+    BINARY, Daemon, SIGKILL, SIGTERM, Scratch, Supervisor, command_line, daemon_flags, events_named, log_events,
+    scratch_root, send_signal,
 };
 
 /// The warning a client prints once when it builds without the daemon.
@@ -69,14 +69,18 @@ fn go_build(module: &PathBuf, binary: &str, cache: &str, program: &str) -> Outpu
         .unwrap()
 }
 
-/// Builds the module through a client and returns what the go command printed.
-fn build(client: &str, scratch: &Scratch, binary: &str, extra: &str) -> (bool, String) {
-    let program = format!(
-        "{client} client --socket {} --fallback-dir {} --rpc-timeout 30s --log-dir {} {extra}",
+fn client_program(client: &str, scratch: &Scratch) -> String {
+    format!(
+        "{client} client --socket {} --fallback-dir {} --rpc-timeout 30s --log-dir {}",
         scratch.socket(),
         scratch.path("fallback"),
         scratch.path("log")
-    );
+    )
+}
+
+/// Builds the module through a client and returns what the go command printed.
+fn build(client: &str, scratch: &Scratch, binary: &str, extra: &str) -> (bool, String) {
+    let program = format!("{} {extra}", client_program(client, scratch));
     let out = go_build(&fixture().module, &scratch.path(binary), &scratch.path("gocache"), &program);
     let text = String::from_utf8_lossy(&out.stderr).into_owned();
     (out.status.success(), text)
@@ -325,30 +329,14 @@ fn a_restart_keeps_the_ram_files_of_running_builds_until_they_end() {
     for i in 0..BUILDS {
         heavy_module(&scratch.0.join(format!("m{i}")), &format!("m{i}"));
     }
-    let program = format!(
-        "{BINARY} client --socket {} --fallback-dir {} --rpc-timeout 30s --log-dir {}",
-        scratch.socket(),
-        scratch.path("fallback"),
-        scratch.path("log")
-    );
+    let program = client_program(BINARY, &scratch);
     let cache = scratch.path("gocache");
     let build = |i: usize| {
         let module = scratch.0.join(format!("m{i}"));
         let output = scratch.path(&format!("out{i}"));
         let (program, cache) = (program.clone(), cache.clone());
         move || {
-            let out = Command::new("go")
-                .args(["build", "-o", &output, "."])
-                .current_dir(&module)
-                .env("PWD", &module)
-                .envs([
-                    ("GOCACHE", cache.as_str()),
-                    ("GOCACHEPROG", program.as_str()),
-                    ("GOFLAGS", ""),
-                    ("GOPROXY", "off"),
-                ])
-                .output()
-                .unwrap();
+            let out = go_build(&module, &output, &cache, &program);
             (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
         }
     };
@@ -387,10 +375,7 @@ fn a_restart_keeps_the_ram_files_of_running_builds_until_they_end() {
         let stale_dir = format!("run-{old_run_started}");
         let deadline = Instant::now() + Duration::from_secs(15);
         let removed = loop {
-            let removed: Vec<_> = log_events(Path::new(&scratch.path("log")))
-                .into_iter()
-                .filter(|line| line.string("event").unwrap() == "stale_ram_removed")
-                .collect();
+            let removed = events_named(Path::new(&scratch.path("log")), "stale_ram_removed");
             if !removed.is_empty() {
                 break removed;
             }
@@ -504,10 +489,7 @@ fn supervise_check_refuses_what_the_daemon_refuses() {
 }
 
 fn fallback_events(scratch: &Scratch) -> Vec<go_cache_daemon::json::Value> {
-    log_events(Path::new(&scratch.path("log")))
-        .into_iter()
-        .filter(|event| event.string("event").unwrap() == "fallback")
-        .collect()
+    events_named(Path::new(&scratch.path("log")), "fallback")
 }
 
 // The client's RAM spool cannot hold a body, so the body goes to the fallback

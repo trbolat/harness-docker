@@ -1,4 +1,4 @@
-//! Scratch directories and a running daemon.
+//! Scratch directories, a running daemon and a client of its wire protocol.
 
 #![allow(dead_code)]
 
@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+use go_cache_daemon::wire::{Conn, Hello, Op, Request, Response};
 
 const SCRATCH_DIR: &str = "go-cache-daemon-tests";
 
@@ -154,10 +156,6 @@ impl Daemon {
         self.stats().int(name).unwrap()
     }
 
-    pub fn pid(&self) -> u32 {
-        self.child.id()
-    }
-
     pub fn log(&self) -> String {
         std::fs::read_to_string(&self.log).unwrap()
     }
@@ -278,7 +276,66 @@ pub fn log_events(log_dir: &Path) -> Vec<go_cache_daemon::json::Value> {
     log_lines(log_dir, "events")
 }
 
+/// The events of one name in `log_dir`, whoever wrote them.
+pub fn events_named(log_dir: &Path, name: &str) -> Vec<go_cache_daemon::json::Value> {
+    log_events(log_dir).into_iter().filter(|event| event.string("event").unwrap() == name).collect()
+}
+
 /// Every stats line in `log_dir`, in time order.
 pub fn log_stats(log_dir: &Path) -> Vec<go_cache_daemon::json::Value> {
     log_lines(log_dir, "stats")
+}
+
+pub fn wait_until(what: &str, timeout: Duration, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + timeout;
+    while !ready() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub fn hello_from(worktree: &str) -> Request {
+    let hello = Hello { pid: 7, cwd: worktree.into(), worktree: worktree.into(), session: "session".into() };
+    Request { op: Op::Hello, hello: Some(hello), ..Default::default() }
+}
+
+pub fn hello() -> Request {
+    hello_from("/w")
+}
+
+/// A connection that has said hello, and where it writes the bodies it puts.
+pub fn connect(scratch: &Scratch) -> (Conn, String) {
+    connect_from(scratch, "/w")
+}
+
+pub fn connect_from(scratch: &Scratch, worktree: &str) -> (Conn, String) {
+    let conn = Conn::dial(Path::new(&scratch.socket()), None).unwrap();
+    let tmp_dir = conn.ask(hello_from(worktree)).unwrap().tmp_dir;
+    (conn, tmp_dir)
+}
+
+pub fn close(connection: &(Conn, String)) {
+    connection.0.ask(Request { op: Op::Close, ..Default::default() }).unwrap();
+}
+
+/// Puts under action and output IDs made of `name`.
+pub fn put(connection: &(Conn, String), name: u8, body: &[u8]) {
+    let (conn, tmp_dir) = connection;
+    let tmp_path = if body.is_empty() { String::new() } else { format!("{tmp_dir}/7-{name}") };
+    if !body.is_empty() {
+        std::fs::write(&tmp_path, body).unwrap();
+    }
+    let request = Request {
+        op: Op::Put,
+        action_id: vec![name; 32],
+        output_id: vec![name; 32],
+        size: body.len() as i64,
+        tmp_path,
+        ..Default::default()
+    };
+    conn.ask(request).unwrap();
+}
+
+pub fn get(connection: &(Conn, String), name: u8) -> Response {
+    connection.0.ask(Request { op: Op::Get, action_id: vec![name; 32], ..Default::default() }).unwrap()
 }

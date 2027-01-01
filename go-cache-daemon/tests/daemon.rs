@@ -10,52 +10,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use go_cache_daemon::store::OutputId;
-use go_cache_daemon::wire::{CallError, Conn, Hello, Op, Request, Response};
-use support::{BINARY, Daemon, Scratch, log_events};
-
-fn hello_from(worktree: &str) -> Request {
-    let hello = Hello { pid: 7, cwd: worktree.into(), worktree: worktree.into(), session: "session".into() };
-    Request { op: Op::Hello, hello: Some(hello), ..Default::default() }
-}
-
-fn hello() -> Request {
-    hello_from("/w")
-}
-
-fn connect(scratch: &Scratch) -> (Conn, String) {
-    connect_from(scratch, "/w")
-}
-
-fn connect_from(scratch: &Scratch, worktree: &str) -> (Conn, String) {
-    let conn = Conn::dial(Path::new(&scratch.socket()), None).unwrap();
-    let tmp_dir = conn.ask(hello_from(worktree)).unwrap().tmp_dir;
-    (conn, tmp_dir)
-}
-
-fn close(connection: &(Conn, String)) {
-    connection.0.ask(Request { op: Op::Close, ..Default::default() }).unwrap();
-}
-
-fn put(connection: &(Conn, String), name: u8, body: &[u8]) {
-    let (conn, tmp_dir) = connection;
-    let tmp_path = if body.is_empty() { String::new() } else { format!("{tmp_dir}/7-{name}") };
-    if !body.is_empty() {
-        std::fs::write(&tmp_path, body).unwrap();
-    }
-    let request = Request {
-        op: Op::Put,
-        action_id: vec![name; 32],
-        output_id: vec![name; 32],
-        size: body.len() as i64,
-        tmp_path,
-        ..Default::default()
-    };
-    conn.ask(request).unwrap();
-}
-
-fn get(connection: &(Conn, String), name: u8) -> Response {
-    connection.0.ask(Request { op: Op::Get, action_id: vec![name; 32], ..Default::default() }).unwrap()
-}
+use go_cache_daemon::wire::{CallError, Conn, Op, Request};
+use support::{BINARY, Daemon, Scratch, close, connect, connect_from, events_named, get, hello, log_events, put};
 
 #[test]
 fn a_slow_request_does_not_delay_the_others_of_its_connection() {
@@ -195,10 +151,6 @@ fn the_watcher_forgets_a_removed_worktree_once_nobody_is_in_it() {
     assert_eq!((dropped[0].int("entries").unwrap(), dropped[0].int("bytes").unwrap()), (1, 9));
 }
 
-fn idle_shrinks(log: &Path) -> Vec<go_cache_daemon::json::Value> {
-    log_events(log).into_iter().filter(|event| event.string("event").unwrap() == "idle_shrink").collect()
-}
-
 #[test]
 fn an_idle_daemon_empties_its_ram_once_per_idle_period() {
     let scratch = Scratch::new();
@@ -209,16 +161,16 @@ fn an_idle_daemon_empties_its_ram_once_per_idle_period() {
     put(&session, 2, &[b'l'; 500]);
 
     std::thread::sleep(Duration::from_millis(700));
-    assert!(idle_shrinks(Path::new(&log)).is_empty(), "an idle shrink while a client is connected");
+    assert!(events_named(Path::new(&log), "idle_shrink").is_empty(), "an idle shrink while a client is connected");
 
     close(&session);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while idle_shrinks(Path::new(&log)).is_empty() {
+    while events_named(Path::new(&log), "idle_shrink").is_empty() {
         assert!(Instant::now() < deadline, "no idle shrink: {}", daemon.log());
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(daemon.counter("ram_bytes"), 0);
-    let shrinks = idle_shrinks(Path::new(&log));
+    let shrinks = events_named(Path::new(&log), "idle_shrink");
     assert_eq!(shrinks.len(), 1);
     assert_eq!(
         (
@@ -231,23 +183,19 @@ fn an_idle_daemon_empties_its_ram_once_per_idle_period() {
     assert!(shrinks[0].int("bytes_written").unwrap() > 0);
 
     std::thread::sleep(Duration::from_millis(700));
-    assert_eq!(idle_shrinks(Path::new(&log)).len(), 1, "more than one shrink in one idle period");
+    assert_eq!(events_named(Path::new(&log), "idle_shrink").len(), 1, "more than one shrink in one idle period");
 
     let next = connect(&scratch);
     assert!(!get(&next, 1).miss, "the admitted entry was not kept on disk");
     assert!(get(&next, 2).miss, "the unadmitted entry was not dropped");
     close(&next);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while idle_shrinks(Path::new(&log)).len() < 2 {
+    while events_named(Path::new(&log), "idle_shrink").len() < 2 {
         assert!(Instant::now() < deadline, "no second idle shrink: {}", daemon.log());
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(idle_shrinks(Path::new(&log)).len(), 2);
+    assert_eq!(events_named(Path::new(&log), "idle_shrink").len(), 2);
     daemon.shutdown();
-}
-
-fn stale_removals(log: &Path) -> Vec<go_cache_daemon::json::Value> {
-    log_events(log).into_iter().filter(|event| event.string("event").unwrap() == "stale_ram_removed").collect()
 }
 
 // A go command keeps the RAM paths of its run until it ends, so a restarted
@@ -289,22 +237,22 @@ fn a_stale_run_directory_is_removed_once_no_older_client_is_alive() {
 
     let daemon = Daemon::start(&scratch, &[]);
     assert!(ram.join("run-1").exists() && ram.join("o").exists());
-    assert!(stale_removals(Path::new(&log)).is_empty());
+    assert!(events_named(Path::new(&log), "stale_ram_removed").is_empty());
 
     // A whole scan period passes with the client alive.
     std::thread::sleep(Duration::from_secs(12));
     assert!(ram.join("run-1").exists() && ram.join("o").exists());
-    assert!(stale_removals(Path::new(&log)).is_empty());
+    assert!(events_named(Path::new(&log), "stale_ram_removed").is_empty());
 
     client.kill().unwrap();
     client.wait().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while stale_removals(Path::new(&log)).len() < 2 {
+    while events_named(Path::new(&log), "stale_ram_removed").len() < 2 {
         assert!(Instant::now() < deadline, "the stale directories were not removed: {}", daemon.log());
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    let removed: BTreeSet<(String, i64)> = stale_removals(Path::new(&log))
+    let removed: BTreeSet<(String, i64)> = events_named(Path::new(&log), "stale_ram_removed")
         .into_iter()
         .map(|event| (event.string("dir").unwrap(), event.int("bytes").unwrap()))
         .collect();

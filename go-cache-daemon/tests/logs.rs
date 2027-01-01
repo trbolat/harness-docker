@@ -5,53 +5,14 @@ mod support;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use go_cache_daemon::json::Value;
 use go_cache_daemon::logs::{LogDir, Source};
-use go_cache_daemon::wire::{Conn, Hello, Op, Request};
-use support::{Daemon, Scratch, log_events, log_stats};
+use support::{Daemon, Scratch, close, connect, events_named, log_events, log_stats, put, wait_until};
 
 const LINES_PER_WRITER: i64 = 500;
 const WRITERS: usize = 8;
-
-fn hello() -> Request {
-    let hello = Hello { pid: 7, cwd: "/w".into(), worktree: "/w".into(), session: "session".into() };
-    Request { op: Op::Hello, hello: Some(hello), ..Default::default() }
-}
-
-fn connect(scratch: &Scratch) -> (Conn, String) {
-    let conn = Conn::dial(Path::new(&scratch.socket()), None).unwrap();
-    let tmp_dir = conn.ask(hello()).unwrap().tmp_dir;
-    (conn, tmp_dir)
-}
-
-fn put(connection: &(Conn, String), name: u8, body: &[u8]) {
-    let (conn, tmp_dir) = connection;
-    let tmp_path = format!("{tmp_dir}/7-{name}");
-    std::fs::write(&tmp_path, body).unwrap();
-    let request = Request {
-        op: Op::Put,
-        action_id: vec![name; 32],
-        output_id: vec![name; 32],
-        size: body.len() as i64,
-        tmp_path,
-        ..Default::default()
-    };
-    conn.ask(request).unwrap();
-}
-
-fn close(connection: &(Conn, String)) {
-    connection.0.ask(Request { op: Op::Close, ..Default::default() }).unwrap();
-}
-
-fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !ready() {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
 
 fn write_child_events() {
     let dir = PathBuf::from(std::env::var_os("GO_CACHE_DAEMON_LOG_WRITER").unwrap());
@@ -140,7 +101,7 @@ fn the_daemon_logs_its_settings_its_stats_and_its_exit() {
     let session = connect(&scratch);
     put(&session, 1, b"hello");
     close(&session);
-    wait_until("no stats line", || !log_stats(Path::new(&log)).is_empty());
+    wait_until("no stats line", Duration::from_secs(5), || !log_stats(Path::new(&log)).is_empty());
     daemon.shutdown();
 
     let events = log_events(Path::new(&log));
@@ -189,9 +150,7 @@ fn a_spill_episode_is_logged_from_its_first_spill_to_the_trim() {
     let scratch = Scratch::new();
     let log = scratch.path("log");
     let daemon = Daemon::start(&scratch, &[("ram-max", "100"), ("ram-hard-max", "150")]);
-    let events = |name: &str| -> Vec<Value> {
-        log_events(Path::new(&log)).into_iter().filter(|event| event.string("event").unwrap() == name).collect()
-    };
+    let events = |name: &str| events_named(Path::new(&log), name);
 
     for (round, base) in [(1u8, 1u8), (2, 11)] {
         let session = connect(&scratch);
@@ -199,7 +158,7 @@ fn a_spill_episode_is_logged_from_its_first_spill_to_the_trim() {
             put(&session, base + offset, &[b'x'; 60]);
         }
         close(&session);
-        wait_until("no spill_end", || events("spill_end").len() == round as usize);
+        wait_until("no spill_end", Duration::from_secs(5), || events("spill_end").len() == round as usize);
         assert_eq!(events("hard_cap_reached").len(), round as usize);
         assert_eq!(events("spill_start").len(), round as usize);
         let ends = events("spill_end");

@@ -4,66 +4,20 @@ mod support;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use go_cache_daemon::json::Value;
-use go_cache_daemon::wire::{Conn, Hello, Op, Request, Response};
 use support::{
-    BINARY, SIGINT, SIGKILL, SIGTERM, Scratch, Supervisor, command_line, daemon_flags_with, log_events, log_stats,
-    send_signal,
+    BINARY, SIGINT, SIGKILL, SIGTERM, Scratch, Supervisor, close, command_line, connect, daemon_flags_with,
+    events_named, get, log_stats, put, send_signal, wait_until,
 };
 
 fn events(log_dir: &str, src: &str, name: &str) -> Vec<Value> {
-    log_events(Path::new(log_dir))
-        .into_iter()
-        .filter(|event| event.string("src").unwrap() == src && event.string("event").unwrap() == name)
-        .collect()
+    events_named(Path::new(log_dir), name).into_iter().filter(|event| event.string("src").unwrap() == src).collect()
 }
 
 fn daemon_pid(log_dir: &str) -> i64 {
     events(log_dir, "daemon", "start").last().expect("a daemon start event").int("pid").unwrap()
-}
-
-fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !ready() {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-fn hello() -> Request {
-    let hello = Hello { pid: 7, cwd: "/w".into(), worktree: "/w".into(), session: "session".into() };
-    Request { op: Op::Hello, hello: Some(hello), ..Default::default() }
-}
-
-fn connect(scratch: &Scratch) -> (Conn, String) {
-    let conn = Conn::dial(Path::new(&scratch.socket()), None).unwrap();
-    let tmp_dir = conn.ask(hello()).unwrap().tmp_dir;
-    (conn, tmp_dir)
-}
-
-fn put(connection: &(Conn, String), name: u8, body: &[u8]) {
-    let (conn, tmp_dir) = connection;
-    let tmp_path = format!("{tmp_dir}/7-{name}");
-    std::fs::write(&tmp_path, body).unwrap();
-    let request = Request {
-        op: Op::Put,
-        action_id: vec![name; 32],
-        output_id: vec![name; 32],
-        size: body.len() as i64,
-        tmp_path,
-        ..Default::default()
-    };
-    conn.ask(request).unwrap();
-}
-
-fn get(connection: &(Conn, String), name: u8) -> Response {
-    connection.0.ask(Request { op: Op::Get, action_id: vec![name; 32], ..Default::default() }).unwrap()
-}
-
-fn close(connection: &(Conn, String)) {
-    connection.0.ask(Request { op: Op::Close, ..Default::default() }).unwrap();
 }
 
 #[test]
@@ -74,14 +28,16 @@ fn every_exit_of_the_daemon_is_logged_and_restarted() {
 
     let first = daemon_pid(&log);
     send_signal(first, SIGKILL).unwrap();
-    wait_until("daemon_exit after SIGKILL", || events(&log, "supervisor", "daemon_exit").len() == 1);
+    wait_until("daemon_exit after SIGKILL", Duration::from_secs(10), || {
+        events(&log, "supervisor", "daemon_exit").len() == 1
+    });
     let exits = events(&log, "supervisor", "daemon_exit");
     assert_eq!(exits[0].int("daemon_pid").unwrap(), first);
     assert_eq!(exits[0].int("signal").unwrap(), 9);
     assert_eq!(exits[0].field("code"), None);
     assert!(exits[0].float("uptime_seconds").unwrap() >= 0.0);
 
-    wait_until("first restart", || events(&log, "supervisor", "daemon_restart").len() == 1);
+    wait_until("first restart", Duration::from_secs(10), || events(&log, "supervisor", "daemon_restart").len() == 1);
     let restarts = events(&log, "supervisor", "daemon_restart");
     assert_eq!((restarts[0].int("attempt").unwrap(), restarts[0].int("delay_seconds").unwrap()), (1, 1));
     supervisor.wait_for_daemon();
@@ -91,13 +47,15 @@ fn every_exit_of_the_daemon_is_logged_and_restarted() {
 
     let out = supervisor.control("shutdown");
     assert!(out.status.success(), "shutdown: {out:?}\n{}", supervisor.log());
-    wait_until("daemon_exit after shutdown", || events(&log, "supervisor", "daemon_exit").len() == 2);
+    wait_until("daemon_exit after shutdown", Duration::from_secs(10), || {
+        events(&log, "supervisor", "daemon_exit").len() == 2
+    });
     let exits = events(&log, "supervisor", "daemon_exit");
     assert_eq!(exits[1].int("daemon_pid").unwrap(), second);
     assert_eq!(exits[1].int("code").unwrap(), 0);
     assert_eq!(exits[1].field("signal"), None);
 
-    wait_until("second restart", || events(&log, "supervisor", "daemon_restart").len() == 2);
+    wait_until("second restart", Duration::from_secs(10), || events(&log, "supervisor", "daemon_restart").len() == 2);
     let restarts = events(&log, "supervisor", "daemon_restart");
     assert_eq!((restarts[1].int("attempt").unwrap(), restarts[1].int("delay_seconds").unwrap()), (2, 2));
     supervisor.wait_for_daemon();
@@ -158,7 +116,7 @@ fn a_stop_during_the_pause_starts_no_daemon() {
     let supervisor = Supervisor::start(&scratch, &[]);
     let pid = daemon_pid(&log);
     send_signal(pid, SIGKILL).unwrap();
-    wait_until("daemon_exit", || events(&log, "supervisor", "daemon_exit").len() == 1);
+    wait_until("daemon_exit", Duration::from_secs(10), || events(&log, "supervisor", "daemon_exit").len() == 1);
 
     supervisor.send_signal(SIGTERM);
     let status = supervisor.wait();
@@ -179,7 +137,9 @@ fn a_daemon_that_cannot_start_is_tried_again() {
 
     std::fs::remove_file(&link).unwrap();
     send_signal(pid, SIGKILL).unwrap();
-    wait_until("daemon_start_failed", || events(&log, "supervisor", "daemon_start_failed").len() == 1);
+    wait_until("daemon_start_failed", Duration::from_secs(10), || {
+        events(&log, "supervisor", "daemon_start_failed").len() == 1
+    });
     let failures = events(&log, "supervisor", "daemon_start_failed");
     assert!(!failures[0].string("error").unwrap().is_empty());
 
@@ -218,14 +178,14 @@ fn the_report_reads_what_a_supervised_daemon_wrote() {
     assert!(!get(&session, 1).miss);
     assert!(get(&session, 99).miss);
     close(&session);
-    wait_until("stats line with the gets", || {
+    wait_until("stats line with the gets", Duration::from_secs(10), || {
         log_stats(Path::new(&log)).last().is_some_and(|line| line.int("misses").unwrap() >= 1)
     });
 
     let pid = daemon_pid(&log);
     send_signal(pid, SIGKILL).unwrap();
-    wait_until("daemon_exit", || events(&log, "supervisor", "daemon_exit").len() == 1);
-    wait_until("restart", || events(&log, "supervisor", "daemon_restart").len() == 1);
+    wait_until("daemon_exit", Duration::from_secs(10), || events(&log, "supervisor", "daemon_exit").len() == 1);
+    wait_until("restart", Duration::from_secs(10), || events(&log, "supervisor", "daemon_restart").len() == 1);
     supervisor.wait_for_daemon();
     supervisor.send_signal(SIGTERM);
     let status = supervisor.wait();
