@@ -68,10 +68,10 @@ only when `GO_CACHE_DAEMON=yes`; the binary validates the values at start.
 | --- | --- | --- |
 | `GO_CACHE_DAEMON` | `no` | switches the daemon, `GOCACHEPROG` and the environment on |
 | `GO_CACHE_DAEMON_RAM_SOFT_MAX` | `4GB` | RAM tier soft cap; eviction starts above it |
-| `GO_CACHE_DAEMON_RAM_HARD_MAX` | `6GB` | RAM tier hard cap; exceeded only while a running `go` command holds a file |
+| `GO_CACHE_DAEMON_RAM_HARD_MAX` | `6GB` | RAM tier hard cap; new bodies spill to disk once it is reached |
 | `GO_CACHE_DAEMON_DISK_MAX` | `20GB` | disk tier cap |
 | `GO_CACHE_DAEMON_ADMIT` | `size_lt:1MB` | entries under this size are admitted to disk |
-| `GO_CACHE_DAEMON_HINT_MODE` | `drop` | what a hint for a missing action does: `drop` or `demote` |
+| `GO_CACHE_DAEMON_HINT_MODE` | `drop` | what happens to the entries of a removed worktree: `drop` or `demote` |
 | `GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT` | `true` | promote a disk hit back into RAM |
 | `GO_CACHE_DAEMON_WATCH_WORKTREES` | `10s` | worktree-root scan interval (`none` disables); entries of a removed worktree leave |
 | `GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN` | `true` | flush admitted entries at shutdown |
@@ -154,10 +154,35 @@ of the whole build cache.
 
 ### Logs and report
 
-Each daemon writes into `<log dir>/<container hostname>/`:
+The daemon and every client append to `<log dir>/<container hostname>/` in
+Unix nanoseconds times:
 
-- `stats.jsonl`: a stats record every `GO_CACHE_DAEMON_STATS_INTERVAL`;
-- `events.jsonl`: exits, restarts, fallbacks and other state changes.
+- `stats.jsonl`: one line after every `GO_CACHE_DAEMON_STATS_INTERVAL`, plus
+  one after the shutdown flush, with these 17 fields in this order: `t`,
+  `ram_bytes`, `ram_soft_max`, `ram_hard_max`, `ram_over_soft_seconds`,
+  `ram_hard_peak_bytes`, `spill_count`, `spill_bytes`, `disk_bytes`,
+  `disk_bytes_written`, `hits_ram`, `hits_disk`, `misses`, `pinned_bytes`,
+  `connections`, `connections_total`, `rpc_errors`.
+- `events*.jsonl`: state changes, one whole JSON line per `write` on an
+  `O_APPEND` file. Every line starts with the envelope `t`, `src` (`daemon` or
+  `client`), `pid`, `event`, followed by the event's fields:
+
+| Event | Source | Fields |
+| --- | --- | --- |
+| `start` | daemon | `settings`: the string value of every daemon flag |
+| `exit` | daemon | `flushed_entries`, `flushed_bytes`: what the shutdown flush wrote |
+| `hard_cap_reached` | daemon | `bytes`, `ram_bytes`, `pinned_bytes`; once per episode |
+| `spill_start` | daemon | `bytes` of the first spill of an episode |
+| `spill_end` | daemon | `count`, `bytes`; when a trim returns the tier under the soft cap |
+| `idle_shrink` | daemon | `entries_written`, `bytes_written`, `entries_dropped`, `bytes_dropped` |
+| `worktree_drop` | daemon | `root`, `entries`, `bytes` |
+| `fallback` | client | `reason`: `daemon_gone`, `connection_lost`, `rpc_timeout` or `ram_dir_full`; `op`: `hello`, `get`, `put` or `close` |
+
+A client logs at most one `fallback` event per process, and a daemon error
+reply to a request logs none. A daemon that stopped cleanly ends with `exit`;
+its absence marks an unclean end. Readers merge every `events*.jsonl` file in
+a hostname directory by `t`, so the events can live in one shared file or in
+one file per writer.
 
 `go-cache-daemon report --log-dir <dir> --since 24h --until now` reads them and
 prints one block per container: uptime, restarts and exit causes, peak RAM,

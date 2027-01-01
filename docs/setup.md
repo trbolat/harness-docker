@@ -358,10 +358,11 @@ measured on a day workload of four parallel worktrees, disk writes dropped from
 26.4 GB to 5.75 GB while the hit rate stayed at 88.9%. The measurements and
 the design are in [docs/go-cache-daemon-spec.md](go-cache-daemon-spec.md).
 
-RAM cost: the daemon's RAM tier lives on the `/tmp` tmpfs and can grow up to
-its hard cap, **6 GB by default per container** (soft cap 4 GB, above which the
-daemon evicts least recently used entries; the hard cap is exceeded only while
-a running `go` command still holds a file). After 30 minutes without a client
+RAM cost: the daemon's RAM tier lives on the `/tmp` tmpfs and can grow to
+**6 GB by default per container** (hard cap). Above the soft cap (4 GB by
+default) the daemon evicts least recently used entries; files a running `go`
+command still holds can take it over the soft cap, and once the hard cap is
+reached new bodies spill to disk instead. After 30 minutes without a client
 the daemon shrinks the RAM tier back to empty. Every container runs its own
 daemon; one tier shared across containers is not built.
 
@@ -376,7 +377,7 @@ daemon refuses a bad value at container start:
 | `GO_CACHE_DAEMON_RAM_HARD_MAX` | RAM tier hard cap per container | `6GB` |
 | `GO_CACHE_DAEMON_DISK_MAX` | disk tier cap for admitted small entries | `20GB` |
 | `GO_CACHE_DAEMON_ADMIT` | size rule for entries written to disk | `size_lt:1MB` |
-| `GO_CACHE_DAEMON_HINT_MODE` | what a hint for a missing action does: `drop` or `demote` | `drop` |
+| `GO_CACHE_DAEMON_HINT_MODE` | what happens to the entries of a removed worktree: `drop` or `demote` | `drop` |
 | `GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT` | move a disk hit back into RAM | `true` |
 | `GO_CACHE_DAEMON_WATCH_WORKTREES` | scan interval for worktree roots whose entries have left, or `none` | `10s` |
 | `GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN` | flush admitted entries when the daemon receives SIGTERM | `true` |
@@ -409,7 +410,7 @@ capping `GOCACHE` with `GO_CACHE_CAP_GB` in both states; with the daemon on,
 `GOCACHE` holds only those pass-through entries.
 
 Logs are written per container under
-`<log dir>/<container hostname>/stats.jsonl` and `events.jsonl` (in the
+`<log dir>/<container hostname>/` as `stats.jsonl` and `events*.jsonl` (in the
 container's writable layer, so they do not survive a rebuild). Read them on a
 running container with:
 
