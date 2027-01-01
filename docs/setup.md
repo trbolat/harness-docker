@@ -379,7 +379,7 @@ daemon refuses a bad value at container start:
 | `GO_CACHE_DAEMON_RAM_SOFT_MAX` | RAM tier soft cap; eviction starts above it | `4GB` |
 | `GO_CACHE_DAEMON_RAM_HARD_MAX` | RAM tier hard cap per container | `6GB` |
 | `GO_CACHE_DAEMON_DISK_MAX` | disk tier cap for admitted small entries | `20GB` |
-| `GO_CACHE_DAEMON_ADMIT` | size rule for entries written to disk | `size_lt:1MB` |
+| `GO_CACHE_DAEMON_ADMIT` | size rule for entries written to disk; only `size_lt:<size>` is accepted | `size_lt:1MB` |
 | `GO_CACHE_DAEMON_HINT_MODE` | what happens to the entries of a removed worktree: `drop` or `demote` | `drop` |
 | `GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT` | move a disk hit back into RAM | `true` |
 | `GO_CACHE_DAEMON_WATCH_WORKTREES` | scan interval for worktree roots whose entries have left, or `none` | `10s` |

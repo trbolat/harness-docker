@@ -82,7 +82,7 @@ only when `GO_CACHE_DAEMON=yes`; the binary validates the values at start.
 | `GO_CACHE_DAEMON_RAM_SOFT_MAX` | `4GB` | RAM tier soft cap; eviction starts above it |
 | `GO_CACHE_DAEMON_RAM_HARD_MAX` | `6GB` | RAM tier hard cap; new bodies spill to disk once it is reached |
 | `GO_CACHE_DAEMON_DISK_MAX` | `20GB` | disk tier cap |
-| `GO_CACHE_DAEMON_ADMIT` | `size_lt:1MB` | entries under this size are admitted to disk |
+| `GO_CACHE_DAEMON_ADMIT` | `size_lt:1MB` | entries under this size are admitted to disk; only `size_lt:<size>` is accepted |
 | `GO_CACHE_DAEMON_HINT_MODE` | `drop` | what happens to the entries of a removed worktree: `drop` or `demote` |
 | `GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT` | `true` | promote a disk hit back into RAM |
 | `GO_CACHE_DAEMON_WATCH_WORKTREES` | `10s` | worktree-root scan interval (`none` disables); entries of a removed worktree leave |

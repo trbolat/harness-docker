@@ -3,8 +3,6 @@ use std::thread;
 use super::state::Locked;
 use super::{ActionId, OutputId, Store};
 use crate::files;
-use crate::policy::AdmissionInput;
-use crate::timestamp::now_unix_nanos;
 
 impl Store {
     /// Brings the RAM tier back under its soft cap, as far as the pins allow. A
@@ -80,13 +78,7 @@ impl Locked<'_> {
 
     pub(super) fn admits(&self, action: ActionId) -> bool {
         let entry = &self.entries[&action];
-        let input = AdmissionInput {
-            age_nanos: now_unix_nanos() - entry.put_time,
-            hits: entry.hits,
-            worktrees: entry.worktrees.len() as i64,
-            size: self.outputs[&entry.output].size,
-        };
-        !entry.demoted && self.store.admission.admits(&input)
+        !entry.demoted && self.store.admission.admits(self.outputs[&entry.output].size)
     }
 
     pub(super) fn any_admitted(&self, id: OutputId) -> bool {

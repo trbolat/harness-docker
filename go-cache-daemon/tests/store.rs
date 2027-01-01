@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use go_cache_daemon::policy::Admission;
+use go_cache_daemon::policy::AdmissionLimit;
 use go_cache_daemon::store::{ActionId, Config, HintMode, HintResult, Lease, OutputId, Store, StoreEventKind};
 use support::Scratch;
 
@@ -26,7 +26,7 @@ const DEFAULTS: Settings = Settings {
     ram_max: 100,
     ram_headroom: 0,
     disk_max: 1 << 20,
-    admit: "all",
+    admit: "size_lt:1GB",
     hint_mode: HintMode::Drop,
     promote: true,
     write_back_delay: Duration::ZERO,
@@ -48,7 +48,7 @@ fn open_at(scratch: &Scratch, settings: Settings, run_started: i64) -> Store {
             ram_max: settings.ram_max,
             ram_hard_max: settings.ram_max + settings.ram_headroom,
             disk_max: settings.disk_max,
-            admission: Admission::parse(settings.admit).unwrap(),
+            admission: AdmissionLimit::parse(settings.admit).unwrap(),
             hint_mode: settings.hint_mode,
             promote_on_disk_hit: settings.promote,
             inject_write_back_delay: settings.write_back_delay,
@@ -193,48 +193,16 @@ fn a_promotion_uses_the_room_over_the_soft_cap() {
 }
 
 #[test]
-fn each_admission_policy_keeps_or_drops_an_evicted_entry() {
-    // (policy, gets from the putting worktree, gets from another, kept)
-    for (admit, gets, other_gets, kept) in [
-        ("all", 0, 0, true),
-        ("none", 0, 0, false),
-        ("shared:2", 3, 0, false),
-        ("shared:2", 0, 1, true),
-        ("any:age:1h+hits:2+shared:2", 1, 0, false),
-        ("any:age:1h+hits:2+shared:2", 2, 0, true),
-        ("any:age:1h+hits:2+shared:2", 0, 1, true),
-        ("any:age:0s+hits:2", 0, 0, true),
-        ("age:1h", 0, 0, false),
-        ("age:0s", 0, 0, true),
-        ("hits:1", 0, 0, false),
-        ("hits:1", 1, 0, true),
-        ("hits:2", 1, 0, false),
-        ("age-or-hits:1h,1", 0, 0, false),
-        ("age-or-hits:1h,1", 1, 0, true),
-        ("age-or-hits:0s,1", 0, 0, true),
-        // The body has 60 bytes.
-        ("size_lt:61", 0, 0, true),
-        ("size_lt:60", 0, 0, false),
-        ("all_of:hits:1+size_lt:1MB", 1, 0, true),
-        ("all_of:hits:1+size_lt:1MB", 0, 0, false),
-        ("all_of:hits:1+size_lt:60", 1, 0, false),
-        ("any:size_lt:60+hits:1", 1, 0, true),
-        ("any:size_lt:61+hits:1", 0, 0, true),
-        ("any:size_lt:60+hits:1", 0, 0, false),
-    ] {
+fn the_size_threshold_keeps_or_drops_an_evicted_entry() {
+    // The body has 60 bytes.
+    for (admit, kept) in [("size_lt:61", true), ("size_lt:60", false)] {
         let scratch = Scratch::new();
         let store = open(&scratch, Settings { admit, ..DEFAULTS });
         put_released(&store, "x", &body("x", 60));
-        for _ in 0..gets {
-            get(&store, "x");
-        }
-        for _ in 0..other_gets {
-            get_from(&store, "/other", "x");
-        }
         put_released(&store, "filler", &body("f", 60));
 
         let snapshot = store.snapshot();
-        assert_eq!(get(&store, "x").is_some(), kept, "{admit} after {gets}+{other_gets} gets");
+        assert_eq!(get(&store, "x").is_some(), kept, "{admit}");
         if !kept {
             let counters = snapshot.counters;
             assert_eq!((counters.disk_bytes_written, counters.dropped_on_evict), (0, 1), "{admit}");
@@ -244,9 +212,9 @@ fn each_admission_policy_keeps_or_drops_an_evicted_entry() {
 
 #[test]
 fn the_least_recently_used_file_leaves_first() {
-    // small was used before big, hit more often, and is smaller.
+    // small was used before big and is smaller.
     let scratch = Scratch::new();
-    let store = open(&scratch, Settings { admit: "none", ..DEFAULTS });
+    let store = open(&scratch, Settings { admit: "size_lt:10", ..DEFAULTS });
     put_released(&store, "small", &body("s", 10));
     put_released(&store, "big", &body("b", 60));
     get(&store, "small");
@@ -482,14 +450,13 @@ fn a_forgotten_worktree_does_not_come_back_after_a_restart() {
 #[test]
 fn a_flush_keeps_what_admission_accepts_across_a_restart() {
     let scratch = Scratch::new();
-    let settings = Settings { admit: "any:hits:1+age:300ms", ..DEFAULTS };
+    let settings = Settings { admit: "size_lt:40", ..DEFAULTS };
     let first = open(&scratch, settings.clone());
     put_released(&first, "empty", "");
     put_released(&first, "old", &body("o", 30));
-    thread::sleep(Duration::from_millis(320));
     put_released(&first, "read", &body("r", 30));
     get(&first, "read");
-    put_released(&first, "fresh", &body("f", 30));
+    put_released(&first, "fresh", &body("f", 40));
 
     first.flush();
     drop(first);
@@ -501,20 +468,15 @@ fn a_flush_keeps_what_admission_accepts_across_a_restart() {
 }
 
 #[test]
-fn an_empty_output_survives_a_restart_only_when_admitted() {
-    for (admit, gets, kept) in [("all", 0, true), ("none", 1, false), ("hits:1", 0, false), ("hits:1", 1, true)] {
-        let scratch = Scratch::new();
-        let first = open(&scratch, Settings { admit, ..DEFAULTS });
-        put_released(&first, "empty", "");
-        for _ in 0..gets {
-            get(&first, "empty");
-        }
-        drop(first);
+fn an_empty_output_survives_a_restart() {
+    let scratch = Scratch::new();
+    let first = open(&scratch, DEFAULTS);
+    put_released(&first, "empty", "");
+    drop(first);
 
-        let second = open(&scratch, Settings { admit, ..DEFAULTS });
+    let second = open(&scratch, DEFAULTS);
 
-        assert_eq!(get(&second, "empty").is_some(), kept, "{admit} after {gets} gets");
-    }
+    assert!(get(&second, "empty").is_some());
 }
 
 #[test]

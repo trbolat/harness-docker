@@ -4,7 +4,7 @@ use std::time::Duration;
 use super::{Failure, FlagSet, Kind};
 use crate::bytesize;
 use crate::daemon::Config;
-use crate::policy::Admission;
+use crate::policy::AdmissionLimit;
 use crate::store::{self, HintMode};
 
 const DEFINED: &[(&str, Kind, &str)] = &[
@@ -14,12 +14,7 @@ const DEFINED: &[(&str, Kind, &str)] = &[
     ("ram-max", Kind::Text, "RAM tier soft cap: bytes, NNMB or NNGB"),
     ("ram-hard-max", Kind::Text, "what pinned files may fill the RAM tier to, at least --ram-max"),
     ("disk-max", Kind::Text, "disk tier cap: bytes, NNMB or NNGB"),
-    (
-        "admit",
-        Kind::Text,
-        "what eviction writes to disk: all|none|age:<dur>|hits:<n>|age-or-hits:<dur>,<n>|shared:<n>|size_lt:<size>|\
-         any:<p>+<p>|all_of:<p>+<p>",
-    ),
+    ("admit", Kind::Text, "what eviction writes to disk: size_lt:<size>"),
     ("hint-mode", Kind::Text, "what forget-worktree does: drop|demote"),
     ("promote-on-disk-hit", Kind::Bool, "true|false: copy a disk hit into RAM"),
     ("watch-worktrees", Kind::Text, "how often to look for removed worktrees and forget them: <dur>|none"),
@@ -73,7 +68,7 @@ fn store_config(flags: &mut FlagSet, errors: &mut Vec<String>) -> Option<store::
     let ram_max = collect_error(bytesize::parse(flags.text("ram-max")), errors);
     let ram_hard_max = collect_error(bytesize::parse(flags.text("ram-hard-max")), errors);
     let disk_max = collect_error(bytesize::parse(flags.text("disk-max")), errors);
-    let admission = collect_error(Admission::parse(flags.text("admit")), errors);
+    let admission = collect_error(AdmissionLimit::parse(flags.text("admit")), errors);
     let hint_mode = collect_error(HintMode::parse(flags.text("hint-mode")), errors);
     let ram_dir = collect_error(make_path_flag_absolute(flags, "ram-dir"), errors);
     let disk_dir = collect_error(make_path_flag_absolute(flags, "disk-dir"), errors);

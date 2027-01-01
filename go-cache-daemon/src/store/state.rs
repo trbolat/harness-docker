@@ -17,7 +17,6 @@ pub(super) struct Entry {
     pub serial: u64,
     pub output: OutputId,
     pub put_time: i64,
-    pub hits: i64,
     pub worktrees: BTreeSet<String>,
     pub demoted: bool,
     /// The action's metadata is on disk.

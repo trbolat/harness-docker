@@ -1,103 +1,48 @@
-/// What admission knows about an entry.
-pub struct AdmissionInput {
-    pub age_nanos: i64,
-    pub hits: i64,
-    /// The distinct worktrees that got or put the entry.
-    pub worktrees: i64,
-    /// The body's length in bytes.
-    pub size: i64,
-}
+/// The size under which a body is admitted to disk; the only admission rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdmissionLimit(i64);
 
-/// Whether an entry leaving RAM is written to disk or dropped.
-#[derive(Debug)]
-pub enum Admission {
-    All,
-    Never,
-    Age(i64),
-    Hits(i64),
-    Shared(i64),
-    SizeBelow(i64),
-    AllOf(Vec<Admission>),
-    Any(Vec<Admission>),
-}
-
-const FORMS: &str = "all, none, age:<dur>, hits:<n>, age-or-hits:<dur>,<n>, shared:<n>, size_lt:<size>, \
-     any:<p>+<p>+... or all_of:<p>+<p>+... (lists do not nest)";
-
-impl Admission {
-    /// The lists of any and all_of do not nest: one sign separates the parts of
-    /// both, so a nested list would have no end.
-    pub fn parse(spec: &str) -> Result<Admission, String> {
-        match spec.split_once(':').unwrap_or((spec, "")) {
-            ("any", list) => parse_parts(list).map(Admission::Any),
-            ("all_of", list) => parse_parts(list).map(Admission::AllOf),
-            _ => Admission::parse_single(spec),
-        }
+impl AdmissionLimit {
+    pub fn parse(spec: &str) -> Result<AdmissionLimit, String> {
+        let Some(argument) = spec.strip_prefix("size_lt:") else {
+            return Err(format!("admission {spec:?}: want size_lt:<size>"));
+        };
+        crate::bytesize::parse(argument)
+            .map(AdmissionLimit)
+            .map_err(|error| format!("admission {spec:?}: {error}; want size_lt:<size>"))
     }
 
-    fn parse_single(spec: &str) -> Result<Admission, String> {
-        let (name, argument) = spec.split_once(':').unwrap_or((spec, ""));
-        match (spec, name) {
-            ("all", _) => Ok(Admission::All),
-            ("none", _) => Ok(Admission::Never),
-            (_, "age") => parse_age(argument),
-            (_, "hits") => Ok(Admission::Hits(parse_count("hits", argument)?)),
-            (_, "shared") => Ok(Admission::Shared(parse_count("shared", argument)?)),
-            (_, "size_lt") => crate::bytesize::parse(argument)
-                .map(Admission::SizeBelow)
-                .map_err(|e| format!("admission size_lt: {e}")),
-            (_, "age-or-hits") => {
-                let (age, hits) = argument.split_once(',').unwrap_or((argument, ""));
-                Ok(Admission::Any(vec![parse_age(age)?, Admission::Hits(parse_count("hits", hits)?)]))
-            }
-            _ => Err(format!("admission {spec:?}: want {FORMS}")),
-        }
+    pub fn admits(self, size: i64) -> bool {
+        size < self.0
     }
-
-    pub fn admits(&self, input: &AdmissionInput) -> bool {
-        match self {
-            Admission::All => true,
-            Admission::Never => false,
-            Admission::Age(min) => input.age_nanos >= *min,
-            Admission::Hits(min) => input.hits >= *min,
-            Admission::Shared(min) => input.worktrees >= *min,
-            Admission::SizeBelow(limit) => input.size < *limit,
-            Admission::AllOf(admissions) => admissions.iter().all(|admission| admission.admits(input)),
-            Admission::Any(admissions) => admissions.iter().any(|admission| admission.admits(input)),
-        }
-    }
-}
-
-fn parse_parts(list: &str) -> Result<Vec<Admission>, String> {
-    list.split('+').map(Admission::parse_single).collect()
-}
-
-fn parse_age(duration: &str) -> Result<Admission, String> {
-    crate::duration::parse(duration).map(Admission::Age).map_err(|e| format!("admission age: {e}"))
-}
-
-fn parse_count(name: &str, count: &str) -> Result<i64, String> {
-    count.parse().map_err(|e| format!("admission {name}: {count:?}: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // A list inside a list has no end the parser could see, so it is refused
-    // rather than read as something the caller did not mean.
     #[test]
-    fn refuses_nested_lists_and_sizes_that_are_none() {
+    fn accepts_only_the_size_rule_and_names_it_when_refusing() {
+        let limit = AdmissionLimit::parse("size_lt:60").unwrap();
+        assert!(limit.admits(59));
+        assert!(!limit.admits(60));
+
         for spec in [
-            "any:shared:2+all_of:hits:2+size_lt:1MB",
-            "all_of:any:hits:2+shared:2",
-            "any:any:hits:2",
-            "all_of:",
+            "all",
+            "none",
+            "age:1h",
+            "hits:1",
+            "age-or-hits:1h,1",
+            "shared:2",
+            "all_of:hits:1+size_lt:1MB",
+            "any:size_lt:1MB",
             "size_lt:0",
-            "size_lt:small",
             "size_lt",
+            "size_lt:small",
+            "sometimes",
         ] {
-            assert!(Admission::parse(spec).is_err(), "{spec:?}: {:?}", Admission::parse(spec));
+            let error = AdmissionLimit::parse(spec).unwrap_err();
+            assert!(error.contains("size_lt:<size>"), "{spec:?}: {error}");
         }
     }
 }

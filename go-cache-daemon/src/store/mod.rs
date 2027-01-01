@@ -32,7 +32,7 @@ pub use snapshot::{Counters, Snapshot};
 pub use types::{ActionId, HintMode, OutputId};
 
 use crate::older_clients::OlderClients;
-use crate::policy::Admission;
+use crate::policy::AdmissionLimit;
 use state::{Locked, State};
 use tier::Tier;
 
@@ -50,7 +50,7 @@ pub struct Config {
     /// instead.
     pub ram_hard_max: i64,
     pub disk_max: i64,
-    pub admission: Admission,
+    pub admission: AdmissionLimit,
     pub hint_mode: HintMode,
     pub promote_on_disk_hit: bool,
     /// For tests only: makes every write-back slow.
@@ -79,7 +79,7 @@ pub struct Store {
     ram_max: i64,
     ram_hard_max: i64,
     disk_max: i64,
-    admission: Admission,
+    admission: AdmissionLimit,
     hint_mode: HintMode,
     promote_on_disk_hit: bool,
     inject_write_back_delay: Duration,

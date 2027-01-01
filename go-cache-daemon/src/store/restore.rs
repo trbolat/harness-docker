@@ -83,7 +83,6 @@ impl Locked<'_> {
             serial: self.serials,
             output: id,
             put_time: meta.put_time,
-            hits: 0,
             worktrees: Default::default(),
             demoted: false,
             recorded: true,

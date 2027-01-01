@@ -1,5 +1,5 @@
-//! Whether an entry leaving RAM is written to disk or dropped.
+//! The single size rule for admission to the disk tier.
 
 mod admission;
 
-pub use admission::{Admission, AdmissionInput};
+pub use admission::AdmissionLimit;

@@ -25,7 +25,6 @@ impl Locked<'_> {
             self.count_miss(action);
             return Ok(None);
         };
-        entry.hits += 1;
         entry.demoted = false;
         let (id, serial, put_time) = (entry.output, entry.serial, entry.put_time);
         self.join_worktree(action, &lease.worktree);

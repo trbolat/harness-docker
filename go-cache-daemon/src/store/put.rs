@@ -151,7 +151,6 @@ impl Locked<'_> {
             serial,
             output: id,
             put_time: 0,
-            hits: 0,
             worktrees: Default::default(),
             demoted: false,
             recorded: false,
