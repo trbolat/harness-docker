@@ -266,6 +266,61 @@ fn a_stale_run_directory_is_removed_once_no_older_client_is_alive() {
 }
 
 #[test]
+fn a_restart_holds_disk_cleanup_while_an_older_client_is_alive() {
+    let scratch = Scratch::new();
+    let log = scratch.path("log");
+    let first = Daemon::start(&scratch, &[("flush-on-shutdown", "true")]);
+    let session = connect(&scratch);
+    put(&session, 1, b"abcd");
+    put(&session, 2, b"efgh");
+    close(&session);
+    first.shutdown();
+    let orphan = scratch.0.join("disk/o").join("03".repeat(32));
+    std::fs::write(&orphan, b"orphan").unwrap();
+
+    let holding = UnixListener::bind(scratch.path("hold.sock")).unwrap();
+    let mut client = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.path("hold.sock"),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "5s",
+            "--log-dir",
+            &log,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _stdin = client.stdin.take().unwrap();
+    let (_held, _) = holding.accept().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+
+    let daemon = Daemon::start(&scratch, &[("disk-max", "1")]);
+    assert_eq!(daemon.counter("disk_entries"), 2, "restored bodies trimmed: {}", daemon.log());
+    assert!(orphan.exists(), "orphan body removed while an older client is alive");
+
+    let session = connect(&scratch);
+    assert!(!get(&session, 1).miss, "restored entry missing: {}", daemon.log());
+    close(&session);
+    assert_eq!(daemon.counter("disk_entries"), 2, "a request trimmed the disk tier: {}", daemon.log());
+    assert!(orphan.exists());
+
+    client.kill().unwrap();
+    client.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while daemon.counter("disk_entries") != 0 || orphan.exists() {
+        assert!(Instant::now() < deadline, "disk cleanup did not resume: {}", daemon.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    daemon.shutdown();
+}
+
+#[test]
 fn a_silent_daemon_times_out_and_a_closed_one_is_lost() {
     let scratch = Scratch::new();
     let listener = UnixListener::bind(scratch.socket()).unwrap();

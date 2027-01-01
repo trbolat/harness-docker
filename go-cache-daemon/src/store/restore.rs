@@ -1,9 +1,18 @@
 use std::collections::HashSet;
 use std::io;
 
+use super::Store;
 use super::state::{Entry, Locked, Output};
 use super::tier::Meta;
 use crate::files;
+
+impl Store {
+    /// Runs the disk cleanup a restart held back while a client of an earlier
+    /// run was alive.
+    pub fn resume_disk_cleanup(&self) {
+        self.lock().resume_disk_cleanup();
+    }
+}
 
 impl Locked<'_> {
     /// Rebuilds the disk index from the action metadata and worktree logs.
@@ -14,9 +23,29 @@ impl Locked<'_> {
             self.restore_entry(meta)?;
         }
         self.restore_worktrees()?;
+        if self.hold_for_older_clients() {
+            return Ok(());
+        }
         self.remove_unreferenced_bodies()?;
         self.trim_disk();
         Ok(())
+    }
+
+    /// Sets the hold and reports whether a client of an earlier run keeps the
+    /// disk tier from being trimmed or losing orphan bodies.
+    fn hold_for_older_clients(&mut self) -> bool {
+        match self.store.older_clients.any_alive() {
+            Ok(true) => {
+                self.disk_cleanup_held = true;
+                true
+            }
+            Ok(false) => false,
+            Err(error) => {
+                eprintln!("disk tier cleanup held: scan processes: {error}");
+                self.disk_cleanup_held = true;
+                true
+            }
+        }
     }
 
     /// The readable metadata, oldest put first; the rest is deleted.
@@ -93,6 +122,27 @@ impl Locked<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Runs the disk cleanup a restart held back, once no client of an earlier
+    /// run is alive.
+    pub(super) fn resume_disk_cleanup(&mut self) {
+        if !self.disk_cleanup_held {
+            return;
+        }
+        match self.store.older_clients.any_alive() {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("disk tier cleanup held: scan processes: {error}");
+                return;
+            }
+        }
+        self.disk_cleanup_held = false;
+        if let Err(error) = self.remove_unreferenced_bodies() {
+            eprintln!("remove unreferenced disk bodies: {error}");
+        }
+        self.trim_disk();
     }
 
     /// The size of the body's file, None when it is missing or damaged.

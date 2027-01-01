@@ -31,6 +31,7 @@ pub use lease::Lease;
 pub use snapshot::{Counters, Snapshot};
 pub use types::{ActionId, HintMode, OutputId};
 
+use crate::older_clients::OlderClients;
 use crate::policy::Admission;
 use state::{Locked, State};
 use tier::Tier;
@@ -82,6 +83,7 @@ pub struct Store {
     hint_mode: HintMode,
     promote_on_disk_hit: bool,
     inject_write_back_delay: Duration,
+    older_clients: OlderClients,
 
     state: Mutex<State>,
     write_back_done: Condvar,
@@ -92,6 +94,7 @@ impl Store {
     /// Creates the RAM tier directory of the run `run_started` names and
     /// rebuilds the index of the disk tier.
     pub fn open(config: Config, run_started: i64) -> io::Result<Store> {
+        let older_clients = OlderClients::for_current_process()?;
         let store = Store {
             ram: Tier::new(config.ram_dir.join(run_dir_name(run_started))),
             disk: Tier::new(config.disk_dir),
@@ -102,6 +105,7 @@ impl Store {
             hint_mode: config.hint_mode,
             promote_on_disk_hit: config.promote_on_disk_hit,
             inject_write_back_delay: config.inject_write_back_delay,
+            older_clients,
             state: Mutex::new(State::new(config.ram_max)),
             write_back_done: Condvar::new(),
             promotion_done: Condvar::new(),

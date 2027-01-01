@@ -10,6 +10,7 @@ mod files;
 pub mod json;
 pub mod logs;
 mod metrics;
+mod older_clients;
 pub mod os;
 pub mod passthrough;
 pub mod policy;

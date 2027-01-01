@@ -225,6 +225,9 @@ impl Locked<'_> {
     }
 
     pub(super) fn trim_disk(&mut self) {
+        if self.disk_cleanup_held {
+            return;
+        }
         while self.disk_bytes > self.store.disk_max {
             let Some(id) = self.disk_queue.next() else { return };
             self.counters.evictions_disk += 1;

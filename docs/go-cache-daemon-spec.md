@@ -127,8 +127,10 @@ entry is removed once no process is alive that is this binary running `client`
 and started before this daemon run: the daemon scans `/proc`, compares
 `/proc/<pid>/exe` with its own, reads argv[1] from `/proc/<pid>/cmdline`, and
 compares the process start time (field 22 of `/proc/<pid>/stat`) with its own
-from `/proc/self/stat`. The check runs once at start and every 10 s on the
-trimming thread until no stale entry is left. A restarted daemon therefore
+from `/proc/self/stat`. The same check also holds disk trimming and orphan
+body removal after a restart until no client of an earlier run is alive. It
+runs once at start and every 10 s on the trimming thread until no stale entry
+is left and the disk tier is no longer held back. A restarted daemon therefore
 starts with an empty RAM tier, while the tmpfs can hold up to the killed run's
 size above the hard cap until the `go` commands of that run have ended.
 
