@@ -82,15 +82,25 @@ fn exec_run(next: &Path, program: &OsStr, args: &[OsString], run_index: usize, o
     command.arg0(program);
     command.env_remove("GOCACHEPROG");
     if wraps_program {
-        command.args(&args[..=run_index]);
+        let insert_at = run_exec_position(args, run_index);
+        command.args(&args[..insert_at]);
         command.arg("-exec");
         command.arg(quoted_exec_word(own.as_os_str()));
-        command.args(&args[run_index + 1..]);
+        command.args(&args[insert_at..]);
         command.env(RUN_GOCACHEPROG, gocacheprog.unwrap_or_default());
     } else {
         command.args(args);
     }
     replace_process(command, next)
+}
+
+fn run_exec_position(args: &[OsString], run_index: usize) -> usize {
+    let after_run = run_index + 1;
+    match args.get(after_run).and_then(|arg| arg.to_str()) {
+        Some("-C" | "--C") if args.len() > after_run + 1 => after_run + 2,
+        Some(flag) if flag.starts_with("-C=") || flag.starts_with("--C=") => after_run + 1,
+        _ => after_run,
+    }
 }
 
 fn quoted_exec_word(program: &OsStr) -> OsString {
@@ -162,24 +172,24 @@ fn parse_tool<'a>(rest: &'a [OsString], global_chdir: Option<OsString>) -> Optio
     while index < rest.len() {
         let arg = &rest[index];
         if arg == "--" {
-            return Some(tool_invocation(
-                &rest[..index],
-                true,
-                rest.get(index + 1)?,
-                &rest[index + 2..],
+            return Some(ToolInvocation {
+                name: rest.get(index + 1)?,
+                flags: &rest[..index],
+                terminator: true,
+                args: &rest[index + 2..],
                 print_only,
-                tool_chdir.or(global_chdir),
-            ));
+                chdir: tool_chdir.or(global_chdir),
+            });
         }
         let Some(text) = arg.to_str() else {
-            return Some(tool_invocation(
-                &rest[..index],
-                false,
-                arg,
-                &rest[index + 1..],
+            return Some(ToolInvocation {
+                name: arg,
+                flags: &rest[..index],
+                terminator: false,
+                args: &rest[index + 1..],
                 print_only,
-                tool_chdir.or(global_chdir),
-            ));
+                chdir: tool_chdir.or(global_chdir),
+            });
         };
         match text {
             "-n" | "--n" => {
@@ -212,29 +222,18 @@ fn parse_tool<'a>(rest: &'a [OsString], global_chdir: Option<OsString>) -> Optio
                 }
             }
             _ => {
-                return Some(tool_invocation(
-                    &rest[..index],
-                    false,
-                    arg,
-                    &rest[index + 1..],
+                return Some(ToolInvocation {
+                    name: arg,
+                    flags: &rest[..index],
+                    terminator: false,
+                    args: &rest[index + 1..],
                     print_only,
-                    tool_chdir.or(global_chdir),
-                ));
+                    chdir: tool_chdir.or(global_chdir),
+                });
             }
         }
     }
     None
-}
-
-fn tool_invocation<'a>(
-    flags: &'a [OsString],
-    terminator: bool,
-    name: &'a OsStr,
-    args: &'a [OsString],
-    print_only: bool,
-    chdir: Option<OsString>,
-) -> ToolInvocation<'a> {
-    ToolInvocation { name, flags, terminator, args, print_only, chdir }
 }
 
 fn bool_flag_value(flag: &str, short: &str, long: &str) -> Option<bool> {

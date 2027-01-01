@@ -288,6 +288,14 @@ fn go_run_inserts_its_exec_program_and_carries_the_cache_program() {
     let (got, _) = fields(&out);
     assert_eq!(got, ["-C", "dir", "run", "-exec", &own, "./x"]);
 
+    let out = passthrough.invoke(&["run", "-C", "dir", "./x"]);
+    let (got, _) = fields(&out);
+    assert_eq!(got, ["run", "-C", "dir", "-exec", &own, "./x"]);
+
+    let out = passthrough.invoke(&["run", "-C=dir", "./x"]);
+    let (got, _) = fields(&out);
+    assert_eq!(got, ["run", "-C=dir", "-exec", &own, "./x"]);
+
     let out = passthrough.invoke(&["run", "-exec", "custom-runner", "./x"]);
     let (got, gocacheprog) = fields(&out);
     assert_eq!(got, ["run", "-exec", &own, "-exec", "custom-runner", "./x"]);
@@ -382,6 +390,20 @@ fn go_run_program_and_its_go_see_the_cache_program() {
     assert!(text.contains("child-gocacheprog=prog arg\n"), "{text}");
     assert!(text.contains("args=[\"alpha\" \"b c\"]\n"), "{text}");
     assert!(text.contains("carrier=<unset>\n"), "{text}");
+}
+
+#[test]
+fn go_run_with_a_chdir_flag_runs_the_program_with_the_cache_program() {
+    let scratch = Scratch::new();
+    let real = RealGo::new(&scratch);
+    for args in [&["run", "-C", ".", "./cmd/program", "x"][..], &["run", "-C=.", "./cmd/program", "x"][..]] {
+        let out = real.run(args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = stdout(&out);
+        assert!(text.contains("gocacheprog=prog arg\n"), "{args:?}: {text}");
+        assert!(text.contains("child-gocacheprog=prog arg\n"), "{args:?}: {text}");
+        assert!(text.contains("args=[\"x\"]\n"), "{args:?}: {text}");
+    }
 }
 
 #[test]
