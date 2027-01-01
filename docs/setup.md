@@ -405,6 +405,16 @@ The pause before a restart starts at 1 s and doubles up to 60 s while the
 daemon keeps exiting within a minute; it resets after a run of a minute. The
 supervisor exits 0 once the daemon is gone after SIGTERM or SIGINT.
 
+A restarted daemon starts with an empty RAM tier in a new run directory,
+`<ram dir>/run-<run_started>`: the number is the one the stats lines carry, so
+a sample and its directory match. The killed run's RAM files stay until the
+`go` commands that were running at the kill have ended, because each of them
+keeps the paths the old daemon handed it until the command exits; right after
+a crash the RAM used on `/tmp` can therefore exceed the hard cap by up to the
+old run's size. Once no client of an earlier run is left, the daemon removes
+the stale directory, logs a `stale_ram_removed` event for it, and `report`
+counts these in its `stale RAM removed` row.
+
 `go tool`, `go run` and `go generate` run without `GOCACHEPROG`: a `go` symlink in
 `/usr/local/lib/harness-docker/guard-bin` dispatches them through the same
 binary's pass-through mode, because Go caches `go tool` and `go run`
@@ -442,6 +452,7 @@ container-a
   spill             25.0MB (episodes: 1, files: 3)
   idle shrinks      1
   worktree drops    2
+  stale RAM removed 1 (48.0MB)
   client fallbacks  3 (daemon_gone: 2, ram_dir_full: 1)
   disk written      562.0MB
   hit rate          90.5% of 1050 gets (RAM 900, disk 50, misses 100)

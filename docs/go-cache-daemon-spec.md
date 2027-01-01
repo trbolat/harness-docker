@@ -110,6 +110,27 @@ The idle shrink is the safety valve for the RAM cost: a container with no `go`
 command for 30 minutes gives the RAM tier back to the tmpfs without losing its
 disk tier.
 
+### RAM tier of a run
+
+The RAM tier of one daemon run lives in `<ram dir>/run-<run_started>`: its body
+directory `o` and the `tmp` directory hello hands clients are inside it, and
+`run_started` is the number the stats lines carry, so a sample and a directory
+match. Opening the store creates that directory and leaves every other entry
+under `<ram dir>` alone: a `go` command keeps the RAM paths the daemon handed it
+until the command ends, so the files of a run that was killed are still in use
+when the supervisor starts the next daemon.
+
+At start the daemon lists every other entry directly under `<ram dir>` (older
+`run-*` directories and the previous layout's `o` and `tmp`) as stale. A stale
+entry is removed once no process is alive that is this binary running `client`
+and started before this daemon run: the daemon scans `/proc`, compares
+`/proc/<pid>/exe` with its own, reads argv[1] from `/proc/<pid>/cmdline`, and
+compares the process start time (field 22 of `/proc/<pid>/stat`) with its own
+from `/proc/self/stat`. The check runs once at start and every 10 s on the
+trimming thread until no stale entry is left. A restarted daemon therefore
+starts with an empty RAM tier, while the tmpfs can hold up to the killed run's
+size above the hard cap until the `go` commands of that run have ended.
+
 ### Compose environment and shutdown
 
 With the flag on, the controller's toolchain compose override adds every
@@ -218,6 +239,7 @@ Unix nanoseconds times:
 | `spill_end` | daemon | `count`, `bytes`; when a trim returns the tier under the soft cap |
 | `idle_shrink` | daemon | `entries_written`, `bytes_written`, `entries_dropped`, `bytes_dropped` |
 | `worktree_drop` | daemon | `root`, `entries`, `bytes` |
+| `stale_ram_removed` | daemon | `dir`: the removed entry's name under the RAM directory, `bytes`: its total size before removal |
 | `fallback` | client | `reason`: `daemon_gone`, `connection_lost`, `rpc_timeout` or `ram_dir_full`; `op`: `hello`, `get`, `put` or `close` |
 
 A client logs at most one `fallback` event per process, and a daemon error
@@ -254,7 +276,8 @@ window; a daemon still running counts to its last stats line, at most one stats
 interval short. Restarts count `daemon_restart` events in the window and exits
 count `daemon_exit` events by cause, clean stops included. The event counts in
 the window are `hard_cap_reached`, `spill_start` episodes, `idle_shrink`,
-`worktree_drop`, `daemon_start_failed` and `fallback` by reason. Peak RAM is
+`worktree_drop`, `stale_ram_removed` (with the bytes it removed),
+`daemon_start_failed` and `fallback` by reason. Peak RAM is
 per run the last `ram_peak_bytes` when it grew inside the window, otherwise the
 largest `ram_bytes` inside it when the peak may be older than the window; the
 row shows the largest run and the caps of the last line read, or `no stats`
