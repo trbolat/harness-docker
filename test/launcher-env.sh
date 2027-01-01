@@ -20,7 +20,10 @@ unset HARNESS_DOCKER_PATH_PREPEND \
       HARNESS_DOCKER_SESSION_DEBUG_LOG \
       HARNESS_DOCKER_SESSION_ENV_WARN_BYTES \
       HARNESS_DOCKER_KEEP_IMAGES \
-      HARNESS_DOCKER_USER
+      HARNESS_DOCKER_USER \
+      GOCACHEPROG
+# The container running the tests may have the Go build cache daemon on.
+unset "${!GO_CACHE_DAEMON@}"
 
 # Keep test builds quiet by default; the migration suite clears this explicitly.
 export WOLFI_MIGRATION_DONE=1
