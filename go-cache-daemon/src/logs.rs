@@ -39,21 +39,15 @@ impl LineFile {
 
     pub fn append(&self, line: &str) -> io::Result<()> {
         let bytes = line.as_bytes();
-        let mut written = 0;
-        while written < bytes.len() {
-            match (&self.0).write(&bytes[written..]) {
+        loop {
+            match (&self.0).write(bytes) {
+                Ok(count) if count == bytes.len() => return Ok(()),
                 Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                Ok(count) => {
-                    written += count;
-                    if written < bytes.len() {
-                        return Err(io::Error::other(format!("wrote {written} of {} bytes", bytes.len())));
-                    }
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted && written == 0 => {}
+                Ok(count) => return Err(io::Error::other(format!("wrote {count} of {} bytes", bytes.len()))),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) => return Err(error),
             }
         }
-        Ok(())
     }
 }
 

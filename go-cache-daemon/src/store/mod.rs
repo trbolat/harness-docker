@@ -19,7 +19,7 @@ mod tier;
 mod types;
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
@@ -35,6 +35,11 @@ use crate::policy::Admission;
 use state::{Locked, State};
 use tier::Tier;
 
+/// The directory of one daemon run under the RAM directory.
+pub(crate) fn run_dir_name(run_started: i64) -> String {
+    format!("run-{run_started}")
+}
+
 pub struct Config {
     pub ram_dir: PathBuf,
     pub disk_dir: PathBuf,
@@ -49,6 +54,20 @@ pub struct Config {
     pub promote_on_disk_hit: bool,
     /// For tests only: makes every write-back slow.
     pub inject_write_back_delay: Duration,
+}
+
+impl Config {
+    /// The hard cap is how far pinned files may take the tier past the soft
+    /// cap, so it cannot lie below it.
+    pub fn validate_ram_caps(&self) -> Result<(), String> {
+        if self.ram_hard_max < self.ram_max {
+            return Err(format!(
+                "RAM hard cap of {} bytes is below the soft cap of {}",
+                self.ram_hard_max, self.ram_max
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Safe for concurrent use. Its mutex guards the index, renames, unlinks and
@@ -74,7 +93,7 @@ impl Store {
     /// rebuilds the index of the disk tier.
     pub fn open(config: Config, run_started: i64) -> io::Result<Store> {
         let store = Store {
-            ram: Tier::new(config.ram_dir.join(format!("run-{run_started}"))),
+            ram: Tier::new(config.ram_dir.join(run_dir_name(run_started))),
             disk: Tier::new(config.disk_dir),
             ram_max: config.ram_max,
             ram_hard_max: config.ram_hard_max,
@@ -120,7 +139,7 @@ impl Store {
     }
 
     fn lock(&self) -> Locked<'_> {
-        Locked::new(self, &self.state)
+        Locked::new(self)
     }
 
     fn ram_path(&self, id: OutputId) -> PathBuf {
@@ -134,8 +153,4 @@ impl Store {
     fn meta_path(&self, action: ActionId) -> PathBuf {
         self.disk.meta_path(action)
     }
-}
-
-fn path_text(path: &Path) -> io::Result<String> {
-    path.to_str().map(str::to_owned).ok_or_else(|| io::Error::other(format!("{path:?} is not UTF-8")))
 }

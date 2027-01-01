@@ -2,6 +2,7 @@
 
 mod background;
 mod connection;
+mod control;
 mod events;
 mod idle;
 mod recording;

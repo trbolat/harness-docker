@@ -19,15 +19,15 @@ impl Locked<'_> {
     /// Makes room for size bytes and reports false when the pinned files leave
     /// too little under the hard cap. It evicts towards the soft cap and goes
     /// over it only once nothing unpinned is left. It may release the mutex.
-    pub(super) fn reserve_ram(&mut self, size: i64) -> bool {
-        if self.reserve_under_hard_cap(size) {
+    pub(super) fn make_ram_room(&mut self, size: i64) -> bool {
+        if self.evict_for(size) {
             return true;
         }
         self.note_hard_cap(size);
         false
     }
 
-    fn reserve_under_hard_cap(&mut self, size: i64) -> bool {
+    fn evict_for(&mut self, size: i64) -> bool {
         let (soft_cap, hard_cap) = (self.store.ram_max, self.store.ram_hard_max);
         while self.ram_bytes + self.ram_reserved + size > soft_cap {
             // Evicting cannot help a body that does not fit beside the pinned
@@ -39,11 +39,7 @@ impl Locked<'_> {
                 break;
             }
         }
-        if self.ram_bytes + self.ram_reserved + size > hard_cap {
-            return false;
-        }
-        self.ram_reserved += size;
-        true
+        self.ram_bytes + self.ram_reserved + size <= hard_cap
     }
 
     fn trim_ram(&mut self) {
@@ -94,7 +90,7 @@ impl Locked<'_> {
     }
 
     pub(super) fn any_admitted(&self, id: OutputId) -> bool {
-        self.actions_of(id).into_iter().any(|action| self.admits(action))
+        self.outputs.get(&id).is_some_and(|output| output.entries.iter().any(|&action| self.admits(action)))
     }
 
     fn drop_evicted(&mut self, id: OutputId) {

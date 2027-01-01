@@ -1,25 +1,13 @@
-use std::cmp::Ordering;
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use super::OutputId;
 
 /// Eviction order: demoted files first, then least recently used.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Rank {
-    pub demoted: bool,
+    pub demoted: Reverse<bool>,
     pub last_use: u64,
-}
-
-impl Ord for Rank {
-    fn cmp(&self, other: &Rank) -> Ordering {
-        other.demoted.cmp(&self.demoted).then_with(|| self.last_use.cmp(&other.last_use))
-    }
-}
-
-impl PartialOrd for Rank {
-    fn partial_cmp(&self, other: &Rank) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
 }
 
 /// The files one tier may evict now.

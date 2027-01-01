@@ -1,7 +1,8 @@
 use std::io;
 
 use super::state::Locked;
-use super::{ActionId, Lease, OutputId, Store, path_text};
+use super::{ActionId, Lease, OutputId, Store};
+use crate::files;
 
 pub struct Hit {
     pub output: OutputId,
@@ -50,16 +51,17 @@ impl Locked<'_> {
         self.admit_empty(action, serial);
         self.requeue(id);
         self.trim_disk();
-        Ok(Some(Hit { output: id, size, put_time, path: path_text(&path)? }))
+        Ok(Some(Hit { output: id, size, put_time, path: files::path_text(&path).map_err(io::Error::other)? }))
     }
 
     /// Keeps the recorded worktrees current, so the hint still knows who uses
     /// the entry after a restart.
     fn join_worktree(&mut self, action: ActionId, worktree: &str) {
         let Some(entry) = self.entries.get_mut(&action) else { return };
-        if !entry.worktrees.insert(worktree.to_owned()) {
+        if entry.worktrees.contains(worktree) {
             return;
         }
+        entry.worktrees.insert(worktree.to_owned());
         let id = entry.output;
         if self.output(id).on_disk {
             self.write_meta(action);

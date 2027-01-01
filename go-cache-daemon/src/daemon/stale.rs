@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::Daemon;
+use crate::store::run_dir_name;
 use crate::timestamp::now_unix_nanos;
 
 pub(super) struct StaleRuns {
@@ -26,7 +27,7 @@ pub(super) struct Removed {
 impl StaleRuns {
     /// Lists every entry under `ram_dir` that is not this run's directory.
     pub fn discover(ram_dir: &Path, run_started: i64) -> io::Result<StaleRuns> {
-        let own = format!("run-{run_started}");
+        let own = run_dir_name(run_started);
         let mut pending = Vec::new();
         for entry in std::fs::read_dir(ram_dir)? {
             let entry = entry?;

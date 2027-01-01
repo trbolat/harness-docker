@@ -2,7 +2,7 @@ use std::sync::{Condvar, Mutex};
 
 /// Counts the requests still owed an answer.
 #[derive(Default)]
-pub(super) struct Unanswered {
+pub struct Unanswered {
     count: Mutex<u64>,
     none: Condvar,
 }

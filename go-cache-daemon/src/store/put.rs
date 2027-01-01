@@ -2,7 +2,7 @@ use std::io;
 use std::path::Path;
 
 use super::state::{Entry, Locked, Output};
-use super::{ActionId, Lease, OutputId, Store, path_text};
+use super::{ActionId, Lease, OutputId, Store};
 use crate::files;
 use crate::timestamp::now_unix_nanos;
 
@@ -45,7 +45,7 @@ impl Locked<'_> {
         self.admit_empty(action, serial);
         self.requeue(id);
         self.trim_disk();
-        path_text(&path)
+        files::path_text(&path).map_err(io::Error::other)
     }
 
     /// Makes the store hold the body, in RAM or, when pinned files leave no
@@ -55,10 +55,9 @@ impl Locked<'_> {
             self.counters.dedup_puts += 1;
             return Ok(());
         }
-        if !self.reserve_ram(size) {
+        if !self.make_ram_room(size) {
             return self.spill(id, size, tmp_path);
         }
-        self.ram_reserved -= size;
         // Making room may release the mutex, and another connection may have
         // put the same body since.
         if self.outputs.contains_key(&id) {

@@ -10,11 +10,13 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::session::Session;
 use super::{Daemon, Stop};
+use crate::files;
+use crate::unanswered::Unanswered;
 use crate::wire::{Op, Request, Response};
 
 struct Connection {
@@ -23,9 +25,7 @@ struct Connection {
     /// The threads waiting for their turn to read.
     followers: AtomicUsize,
     writer: Mutex<UnixStream>,
-    /// The requests being answered.
-    in_flight: Mutex<usize>,
-    none_in_flight: Condvar,
+    unanswered: Unanswered,
 }
 
 /// What belongs to the thread whose turn it is.
@@ -55,8 +55,7 @@ pub(super) fn serve(daemon: Arc<Daemon>, socket: UnixStream) {
         reading: Mutex::new(reading),
         followers: AtomicUsize::new(0),
         writer: Mutex::new(socket),
-        in_flight: Mutex::new(0),
-        none_in_flight: Condvar::new(),
+        unanswered: Unanswered::default(),
     });
     connection.add_thread();
 }
@@ -86,17 +85,13 @@ impl Connection {
                     break work;
                 }
             };
-            *self.in_flight.lock().unwrap() += 1;
+            self.unanswered.begin();
             if self.followers.load(Ordering::SeqCst) == 0 {
                 self.add_thread();
             }
             drop(reading);
             self.answer(work);
-            let mut in_flight = self.in_flight.lock().unwrap();
-            *in_flight -= 1;
-            if *in_flight == 0 {
-                self.none_in_flight.notify_all();
-            }
+            self.unanswered.end();
         }
     }
 
@@ -107,7 +102,7 @@ impl Connection {
             Op::Hello => self.reply(&request, self.hello(reading, &request)),
             Op::Close => {
                 // The pins must outlive every request that takes one.
-                self.wait_for_in_flight();
+                self.unanswered.wait();
                 self.reply(&request, self.close(reading, &request));
                 // Asked only after the answer is on its way.
                 self.daemon.request_trim();
@@ -167,9 +162,8 @@ impl Connection {
         }
         let hello = request.hello.as_ref().ok_or("hello without content")?;
         reading.session = Some(Arc::new(self.daemon.begin(hello.clone())?));
-        let tmp_dir = self.daemon.store.ram_tmp_dir();
-        let tmp_dir = tmp_dir.to_str().ok_or_else(|| format!("{tmp_dir:?} is not UTF-8"))?;
-        Ok(Response { tmp_dir: tmp_dir.to_owned(), ..Default::default() })
+        let tmp_dir = files::path_text(&self.daemon.store.ram_tmp_dir())?;
+        Ok(Response { tmp_dir, ..Default::default() })
     }
 
     fn close(&self, reading: &mut Reading, request: &Request) -> Result<Response, String> {
@@ -180,14 +174,9 @@ impl Connection {
         Ok(Response::default())
     }
 
-    fn wait_for_in_flight(&self) {
-        let in_flight = self.in_flight.lock().unwrap();
-        drop(self.none_in_flight.wait_while(in_flight, |in_flight| *in_flight > 0).unwrap());
-    }
-
     /// Ends the session of a client that went away without a close.
     fn finish(&self, reading: &mut Reading) {
-        self.wait_for_in_flight();
+        self.unanswered.wait();
         reading.finished = true;
         if let Some(session) = reading.session.as_ref().filter(|_| !reading.closed) {
             let hello = &session.hello;

@@ -21,6 +21,10 @@ pub fn create_temp(dir: &Path, prefix: &str) -> io::Result<(File, PathBuf)> {
     }
 }
 
+pub fn path_text(path: &Path) -> Result<String, String> {
+    path.to_str().map(str::to_owned).ok_or_else(|| format!("{path:?} is not UTF-8"))
+}
+
 /// Deletes a cache file. A failure only leaves garbage behind, so it is
 /// reported and the work goes on.
 pub fn remove(path: &Path) {

@@ -30,8 +30,7 @@ pub(super) fn hint(args: &[String]) -> Result<(), Failure> {
     let (conn, flags) = dial("hint", args)?;
     match flags.args() {
         [command, root] if command == "forget-worktree" && Path::new(root).is_absolute() => {
-            let root = crate::os::clean(Path::new(root));
-            let root = root.to_str().ok_or_else(|| format!("{root:?} is not UTF-8"))?.to_owned();
+            let root = crate::files::path_text(&crate::os::clean(Path::new(root)))?;
             print_result(&conn, Request { op: Op::ForgetWorktree, root, ..Default::default() })
         }
         _ => Err(Failure::Failed(

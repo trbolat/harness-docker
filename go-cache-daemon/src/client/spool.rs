@@ -39,7 +39,7 @@ impl Spool {
     pub fn path_text(&self) -> Result<String, String> {
         match &self.file {
             None => Ok(String::new()),
-            Some((_, path)) => path.to_str().map(str::to_owned).ok_or_else(|| format!("{path:?} is not UTF-8")),
+            Some((_, path)) => files::path_text(path),
         }
     }
 
@@ -48,7 +48,7 @@ impl Spool {
     pub fn publish(mut self, output_name: &str) -> Result<String, String> {
         let path = self.fallback_dir.join(output_name);
         self.place(&path).map_err(|e| format!("fallback directory: {e}"))?;
-        path.to_str().map(str::to_owned).ok_or_else(|| format!("{path:?} is not UTF-8"))
+        files::path_text(&path)
     }
 
     fn place(&mut self, path: &Path) -> io::Result<()> {

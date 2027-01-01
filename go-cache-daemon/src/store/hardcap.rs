@@ -37,12 +37,11 @@ impl State {
     pub fn count_spill(&mut self, written: i64) {
         self.counters.spill_bytes += written;
         self.counters.spill_count += 1;
-        let first = self.hard_cap_episode.get_or_insert_with(HardCapEpisode::default).spill_count == 0;
-        if first {
+        let episode = self.hard_cap_episode.get_or_insert_default();
+        if episode.spill_count == 0 {
             self.events
                 .push(StoreEvent { unix_nanos: now_unix_nanos(), kind: StoreEventKind::SpillStart { bytes: written } });
         }
-        let episode = self.hard_cap_episode.get_or_insert_with(HardCapEpisode::default);
         episode.spill_count += 1;
         episode.spill_bytes += written;
     }

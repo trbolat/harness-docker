@@ -1,9 +1,9 @@
 //! What the stats command prints.
 
 use super::Daemon;
-use crate::json::{self, Object};
+use crate::json::Object;
 use crate::metrics::{Histogram, Process};
-use crate::wire::{ClientReport, Op, Request, Response};
+use crate::wire::ClientReport;
 
 /// What the daemon knows about its clients.
 #[derive(Default)]
@@ -42,36 +42,12 @@ impl Daemon {
         sessions.activity.client_cpu_seconds += report.cpu_seconds;
     }
 
-    /// Answers the requests that are not about an entry or a session.
-    pub fn control(&self, request: &Request) -> Result<Response, String> {
-        let result = match &request.op {
-            Op::Stats => {
-                let mut report = Object::new();
-                self.write_stats(&mut report)?;
-                report.finish()
-            }
-            Op::ForgetWorktree => {
-                let result = self.store.forget_worktree(&request.root);
-                self.record_worktree_drop(&request.root, &result);
-                result.to_json()
-            }
-            Op::Shutdown => return Ok(Response::default()),
-            other => return Err(format!("unknown operation {:?}", other.name())),
-        };
-        let result = json::parse(&result).map_err(|e| e.to_string())?;
-        Ok(Response { result: Some(result), ..Default::default() })
-    }
-
-    fn write_stats(&self, object: &mut Object) -> Result<(), String> {
+    pub(super) fn write_stats(&self, object: &mut Object) -> Result<(), String> {
         let process = Process::read().map_err(|e| format!("process: {e}"))?;
         self.store.snapshot().write_fields(object);
         self.sessions.lock().unwrap().activity.write_fields(object);
         process.write_fields(object);
-        let mut config = Object::new();
-        for (name, value) in &self.flags {
-            config.string(name, value);
-        }
-        object.raw("config", &config.finish());
+        object.raw("config", &self.settings_json());
         Ok(())
     }
 

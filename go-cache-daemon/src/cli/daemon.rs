@@ -53,12 +53,7 @@ pub(super) fn config_from(args: &[String]) -> Result<Config, Failure> {
     else {
         return Err(Failure::Failed(format!("flags: {}", errors.join("\n"))));
     };
-    if store.ram_hard_max < store.ram_max {
-        return Err(Failure::Failed(format!(
-            "flags: RAM hard cap of {} bytes is below the soft cap of {}",
-            store.ram_hard_max, store.ram_max
-        )));
-    }
+    store.validate_ram_caps().map_err(|error| Failure::Failed(format!("flags: {error}")))?;
     let config = Config {
         socket: flags.text("socket").into(),
         store,
@@ -117,7 +112,6 @@ fn collect_error<T>(parsed: Result<T, String>, errors: &mut Vec<String>) -> Opti
 
 fn absolute(flags: &mut FlagSet, name: &str) -> Result<std::path::PathBuf, String> {
     let path = crate::os::absolute(flags.text(name)).map_err(|e| format!("{name}: {e}"))?;
-    let text = path.to_str().ok_or_else(|| format!("{path:?} is not UTF-8"))?;
-    flags.replace(name, text.to_owned());
+    flags.replace(name, crate::files::path_text(&path)?);
     Ok(path)
 }

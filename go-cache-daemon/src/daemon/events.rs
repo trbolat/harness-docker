@@ -6,12 +6,16 @@ use crate::timestamp::now_unix_nanos;
 impl Daemon {
     pub fn record_start(&self) {
         self.events.record("start", self.run_started, |object| {
-            let mut settings = Object::new();
-            for (name, value) in &self.flags {
-                settings.string(name, value);
-            }
-            object.raw("settings", &settings.finish());
+            object.raw("settings", &self.settings_json());
         });
+    }
+
+    pub(super) fn settings_json(&self) -> String {
+        let mut settings = Object::new();
+        for (name, value) in &self.flags {
+            settings.string(name, value);
+        }
+        settings.finish()
     }
 
     pub fn record_exit(&self, flushed: TierMoves) {

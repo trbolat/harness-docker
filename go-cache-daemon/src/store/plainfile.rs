@@ -1,8 +1,8 @@
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::state::Locked;
-use super::{OutputId, path_text};
+use super::{OutputId, Store};
 use crate::files;
 
 impl Locked<'_> {
@@ -30,9 +30,11 @@ impl Locked<'_> {
 
     fn promote(&mut self, id: OutputId) -> io::Result<PathBuf> {
         let size = self.output(id).size;
-        if !self.reserve_ram(size) {
+        if !self.make_ram_room(size) {
             return Ok(self.store.disk_path(id));
         }
+        // Counted against the caps while the copy runs outside the mutex.
+        self.ram_reserved += size;
         let copied = self.copy_to_ram(id, size);
         self.ram_reserved -= size;
         copied?;
@@ -45,25 +47,20 @@ impl Locked<'_> {
     /// place under it.
     fn copy_to_ram(&mut self, id: OutputId, size: i64) -> io::Result<()> {
         let store = self.store;
-        let tmp = self.unlocked(|| {
-            let tmp = store.ram.temp_file()?;
-            copy_whole(&tmp, &store.disk_path(id), size)?;
-            Ok::<_, io::Error>(tmp)
-        })?;
+        let tmp = self.unlocked(|| store.temporary_ram_copy(id, size))?;
         std::fs::rename(tmp, store.ram_path(id))
     }
 }
 
-/// Copies a body of a known size; a file holding another one is damaged.
-fn copy_whole(dst: &Path, src: &Path, size: i64) -> io::Result<()> {
-    let copied = files::transfer(dst, src).and_then(|written| {
-        if written == size {
-            return Ok(());
+impl Store {
+    /// A disk file that does not hold `size` bytes is damaged.
+    fn temporary_ram_copy(&self, id: OutputId, size: i64) -> io::Result<PathBuf> {
+        let src = self.disk_path(id);
+        let (tmp, written) = self.ram.pack(&src)?;
+        if written != size {
+            files::remove(&tmp);
+            return Err(io::Error::other(format!("{} holds {written} bytes, want {size}", src.display())));
         }
-        Err(io::Error::other(format!("{} holds {written} bytes, want {size}", path_text(src)?)))
-    });
-    if copied.is_err() {
-        files::remove(dst);
+        Ok(tmp)
     }
-    copied
 }

@@ -1,6 +1,7 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Condvar, MutexGuard};
 
 use super::hardcap::{HardCapEpisode, StoreEvent};
 use super::queue::{Queue, Rank};
@@ -122,7 +123,7 @@ impl State {
     pub fn requeue(&mut self, id: OutputId) {
         let demoted = self.is_demoted(id);
         let Some(output) = self.outputs.get_mut(&id) else { return };
-        let rank = Rank { demoted, last_use: output.last_use };
+        let rank = Rank { demoted: Reverse(demoted), last_use: output.last_use };
         let in_ram = output.in_ram && output.size > 0 && output.evictable();
         self.ram_queue.place(id, &mut output.ram_rank, in_ram.then_some(rank));
         // An empty body frees nothing, and evicting the one empty output would
@@ -174,20 +175,19 @@ impl State {
 /// the copy and takes it again.
 pub(super) struct Locked<'a> {
     pub store: &'a Store,
-    mutex: &'a Mutex<State>,
     /// None only while `unlocked` or `wait` runs.
     guard: Option<MutexGuard<'a, State>>,
 }
 
 impl<'a> Locked<'a> {
-    pub fn new(store: &'a Store, mutex: &'a Mutex<State>) -> Self {
-        Locked { store, mutex, guard: Some(mutex.lock().unwrap()) }
+    pub fn new(store: &'a Store) -> Self {
+        Locked { store, guard: Some(store.state.lock().unwrap()) }
     }
 
     pub fn unlocked<R>(&mut self, work: impl FnOnce() -> R) -> R {
         self.guard = None;
         let result = work();
-        self.guard = Some(self.mutex.lock().unwrap());
+        self.guard = Some(self.store.state.lock().unwrap());
         result
     }
 

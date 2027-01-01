@@ -79,7 +79,7 @@ impl Store {
     pub fn snapshot(&self) -> Snapshot {
         let locked = self.lock();
         let count = |in_tier: fn(&super::state::Output) -> bool| {
-            locked.entries.values().filter(|e| in_tier(&locked.outputs[&e.output])).count() as i64
+            locked.outputs.values().filter(|o| in_tier(o)).map(|o| o.entries.len() as i64).sum()
         };
         Snapshot {
             ram_bytes: locked.ram_bytes,

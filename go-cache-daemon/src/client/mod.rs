@@ -4,7 +4,6 @@
 mod fallback;
 mod protocol;
 mod spool;
-mod unanswered;
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -12,12 +11,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::metrics::Histogram;
+use crate::unanswered::Unanswered;
 use crate::wire::{CallError, ClientReport, Conn, Hello, Op, Reply, Request, Response};
-use crate::{os, store::OutputId};
+use crate::{files, os, store::OutputId};
 use fallback::FallbackNotice;
 use protocol::{Command, Reader};
 use spool::Spool;
-use unanswered::Unanswered;
 
 pub struct Config {
     pub socket: PathBuf,
@@ -85,11 +84,10 @@ impl Client {
     fn connect(config: Config) -> Result<Client, String> {
         let notice = Arc::new(FallbackNotice::new(config.log_dir.clone()));
         let cwd = os::working_dir().map_err(|e| format!("working directory: {e}"))?;
-        let text = |path: &Path| path.to_str().map(str::to_owned).ok_or_else(|| format!("{path:?} is not UTF-8"));
         let hello = Hello {
             pid: i64::from(std::process::id()),
-            cwd: text(&cwd)?,
-            worktree: text(worktree_of(&cwd))?,
+            cwd: files::path_text(&cwd)?,
+            worktree: files::path_text(worktree_of(&cwd))?,
             session: std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
         };
         let greeted = Conn::dial(&config.socket, Some(config.rpc_timeout))
