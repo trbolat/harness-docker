@@ -271,7 +271,7 @@ Unix nanoseconds times:
 | `idle_shrink` | daemon | `entries_written`, `bytes_written`, `entries_dropped`, `bytes_dropped` |
 | `worktree_drop` | daemon | `root`, `entries`, `bytes` |
 | `stale_ram_removed` | daemon | `dir`: the removed entry's name under the RAM directory, `bytes`: its total size before removal |
-| `fallback` | client | `reason`: `daemon_gone`, `connection_lost`, `rpc_timeout` or `ram_dir_full`; `op`: `hello`, `get`, `put` or `close` |
+| `fallback` | client | `reason`: `daemon_gone`, `connection_lost`, `rpc_timeout` or `ram_dir_write_failed`; `op`: `hello`, `get`, `put` or `close` |
 
 A client logs at most one `fallback` event per process, and a daemon error
 reply to a request logs none. A daemon that stopped cleanly ends with `exit`;

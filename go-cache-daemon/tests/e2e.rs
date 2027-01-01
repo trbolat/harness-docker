@@ -496,7 +496,7 @@ fn fallback_events(scratch: &Scratch) -> Vec<go_cache_daemon::json::Value> {
 // The client's RAM spool cannot hold a body, so the body goes to the fallback
 // directory and the process logs the fourth fallback reason.
 #[test]
-fn a_full_ram_directory_logs_a_ram_dir_full_fallback() {
+fn a_full_ram_directory_logs_a_ram_dir_write_failed_fallback() {
     let scratch = Scratch::new();
     let listener = UnixListener::bind(scratch.socket()).unwrap();
     let missing = scratch.path("missing-tmp");
@@ -563,7 +563,7 @@ fn a_full_ram_directory_logs_a_ram_dir_full_fallback() {
     assert!(finished.status.success(), "{}", String::from_utf8_lossy(&finished.stderr));
     let fallbacks = fallback_events(&scratch);
     assert_eq!(fallbacks.len(), 1);
-    assert_eq!(fallbacks[0].string("reason").unwrap(), "ram_dir_full");
+    assert_eq!(fallbacks[0].string("reason").unwrap(), "ram_dir_write_failed");
     assert_eq!(fallbacks[0].string("op").unwrap(), "put");
     let stored = PathBuf::from(scratch.path("fallback")).join(go_cache_daemon::store::OutputId(output_id).to_string());
     assert_eq!(std::fs::read(stored).unwrap(), b"hello");

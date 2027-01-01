@@ -455,7 +455,7 @@ container-a
   idle shrinks      1
   worktree drops    2
   stale RAM removed 1 (48.0MB)
-  client fallbacks  3 (daemon_gone: 2, ram_dir_full: 1)
+  client fallbacks  3 (daemon_gone: 2, ram_dir_write_failed: 1)
   disk written      562.0MB
   hit rate          90.5% of 1050 gets (RAM 900, disk 50, misses 100)
   malformed lines   4

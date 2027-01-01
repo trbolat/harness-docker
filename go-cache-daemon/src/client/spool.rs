@@ -73,7 +73,7 @@ impl Spool {
                     return Ok(());
                 }
                 Err(error) => {
-                    self.fallback_notice.warn_and_record_ram_dir_full(&Op::Put, &error);
+                    self.fallback_notice.warn_and_record_ram_dir_write_failed(&Op::Put, &error);
                     self.tmp_dir = None;
                 }
             }
@@ -118,7 +118,7 @@ impl Spool {
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) if !self.in_fallback() => {
-                    self.fallback_notice.warn_and_record_ram_dir_full(&Op::Put, &error);
+                    self.fallback_notice.warn_and_record_ram_dir_write_failed(&Op::Put, &error);
                     self.move_to_fallback()?;
                 }
                 Err(error) => return Err(error),

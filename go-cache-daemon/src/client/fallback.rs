@@ -29,9 +29,9 @@ impl FallbackNotice {
         self.record(op, reason);
     }
 
-    pub fn warn_and_record_ram_dir_full(&self, op: &Op, error: &io::Error) {
+    pub fn warn_and_record_ram_dir_write_failed(&self, op: &Op, error: &io::Error) {
         self.warn(&format!("writing to the fallback directory instead: {error}"));
-        self.record(op, "ram_dir_full");
+        self.record(op, "ram_dir_write_failed");
     }
 
     fn warn(&self, cause: &str) {

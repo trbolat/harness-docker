@@ -226,7 +226,7 @@ fn a_window_is_summed_up_per_container() {
         object.string("op", "close");
     }));
     push(event(at(base, 8), "client", 11, "fallback", |object| {
-        object.string("reason", "ram_dir_full");
+        object.string("reason", "ram_dir_write_failed");
         object.string("op", "put");
     }));
     push(event(at(base, 9), "daemon", 100, "mystery", |_| {}));
@@ -251,7 +251,7 @@ container-a
   idle shrinks      1
   worktree drops    2
   stale RAM removed 2 (6.0MB)
-  client fallbacks  3 (daemon_gone: 2, ram_dir_full: 1)
+  client fallbacks  3 (daemon_gone: 2, ram_dir_write_failed: 1)
   disk written      562.0MB
   hit rate          90.5% of 1050 gets (RAM 900, disk 50, misses 100)
   malformed lines   4
