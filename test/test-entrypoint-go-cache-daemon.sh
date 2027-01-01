@@ -50,6 +50,14 @@ printf '%s\n' "$*" >> "$INSTALL_LOG"
 INSTALL
 chmod +x "$FAKE_BIN/install"
 
+# stat reports tmpfs unless a test asks for another filesystem type, so the
+# start check runs the same on a host whose /tmp is not a tmpfs.
+cat > "$FAKE_BIN/stat" <<'STAT'
+#!/bin/bash
+printf '%s\n' "${FAKE_FS_TYPE:-tmpfs}"
+STAT
+chmod +x "$FAKE_BIN/stat"
+
 cat > "$FAKE_BIN/go-cache-daemon" <<'DAEMON'
 #!/bin/bash
 set -euo pipefail
@@ -191,6 +199,17 @@ for missing in GO_CACHE_DAEMON_SOCKET GO_CACHE_DAEMON_RAM_DIR GO_CACHE_DAEMON_RA
     fail "missing $missing: hook fails naming the variable, nothing started (output: $out)"
   fi
 done
+
+# The RAM directory must be on a tmpfs; anything else fails before any
+# directory is created or anything starts.
+if out=$(run_hook "${daemon_settings[@]}" FAKE_FS_TYPE=ext4 2>&1); then
+  fail "RAM directory off a tmpfs: hook fails"
+elif grep -Fq 'not a tmpfs' <<< "$out" \
+     && [[ ! -s "$GOSU_LOG" && ! -s "$DAEMON_LOG" && ! -s "$INSTALL_LOG" ]]; then
+  ok "RAM directory off a tmpfs: hook refuses it before creating or starting anything"
+else
+  fail "RAM directory off a tmpfs: hook refuses it before creating or starting anything (output: $out)"
+fi
 
 # A failing foreground check fails the start (fail-closed) and starts no
 # supervisor.

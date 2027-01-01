@@ -536,7 +536,7 @@ render() { # VAR=value... -> compose config of the base file plus the toolchain 
     for kv in "$@"; do export "${kv?}"; done
     # shellcheck source=bin/lib/toolchains.sh
     source "$ROOT/bin/lib/toolchains.sh"
-    yaml=$(toolchain_compose_yaml)
+    yaml=$(toolchain_compose_yaml) || return 1
     files=(-f "$ROOT/docker-compose.yml")
     if [[ -n "$yaml" ]]; then printf '%s\n' "$yaml" > "$TMP/override.yml"; files+=(-f "$TMP/override.yml"); fi
     env -i PATH="$PATH" HOME="$home" DOCKER_CONFIG="$DOCKER_CONFIG_REAL" HOST_UID=1000 HOST_USER=tester HOST_HOME="$home" \
@@ -921,4 +921,11 @@ assert_eq "$( (export HOST_HOME="$home" HOME="$home" GO_CACHE_DAEMON=no; unset G
 # A log directory with a space stays one word on the client command line.
 override=$( (export HOST_HOME="$home" HOME="$home" GO_CACHE_DAEMON=yes GO_CACHE_DAEMON_LOG_DIR="$home/my logs"; unset GO_VERSION RUST_VERSION GOPATH E2E_BROWSER_TOOLCHAIN SECURITY_TOOLCHAIN SECURITY_VERSION OBSERVABILITY_TOOLCHAIN OBSERVABILITY_VERSION; source "$ROOT/bin/lib/toolchains.sh"; toolchain_compose_yaml) )
 grep -Fq -- "GOCACHEPROG: '/usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/daemon.sock --fallback-dir /tmp/go-cache-daemon/fallback --rpc-timeout 10s --log-dir ''$home/my logs'''" <<< "$override" || { echo 'GOCACHEPROG must quote a path containing a space' >&2; exit 1; }
+# The daemon tmpfs is sized from the hard cap in the daemon's units.
+out=$(render GO_CACHE_DAEMON=yes GO_CACHE_DAEMON_RAM_HARD_MAX=1024MB)
+grep -Fq '/tmp/go-cache-daemon:rw,noexec,nosuid,nodev,size=3221225472,mode=1777' <<< "$out" || { echo 'tmpfs size not computed from an MB hard cap' >&2; exit 1; }
+if out=$(render GO_CACHE_DAEMON=yes GO_CACHE_DAEMON_RAM_HARD_MAX=6GiB 2>&1); then
+  echo 'invalid GO_CACHE_DAEMON_RAM_HARD_MAX rendered an override' >&2; exit 1
+fi
+grep -Fq 'GO_CACHE_DAEMON_RAM_HARD_MAX' <<< "$out" || { echo 'invalid hard cap error does not name the setting' >&2; exit 1; }
 echo 'toolchains: ok'

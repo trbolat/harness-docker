@@ -39,6 +39,7 @@ for files in '-f docker-compose.yml' '-f docker-compose.yml -f config/docker-com
   grep -Fxq '        GO_CACHE_DAEMON: "yes"' "$TMP/go-cache-daemon-arg"
   if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' "$TMP/out"; then echo 'go cache daemon environment present while the flag is off' >&2; exit 1; fi
   if grep -q 'stop_grace_period' "$TMP/out"; then echo 'go cache daemon stop_grace_period present while the flag is off' >&2; exit 1; fi
+  if grep -Fq '/tmp/go-cache-daemon' "$TMP/out"; then echo 'go cache daemon tmpfs present while the flag is off' >&2; exit 1; fi
   if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' "$TMP/go-cache-daemon-arg"; then echo 'go cache daemon environment must come from the controller override only' >&2; exit 1; fi
   if grep -Fq "$home/.config/mise" "$TMP/out"; then exit 1; fi
   # The driver variables come only from the controller's toolchain override,
@@ -90,6 +91,24 @@ grep -Fq '      GOCACHEPROG: /usr/local/bin/go-cache-daemon client --socket /tmp
 grep -Fq -- "--fallback-dir /tmp/go-cache-daemon/fallback --rpc-timeout 10s --log-dir $home/.cache/go-cache-daemon/log" "$TMP/daemon"
 grep -Fxq '        GO_CACHE_DAEMON: "yes"' "$TMP/daemon"
 grep -Fxq '    stop_grace_period: 30s' "$TMP/daemon" || { echo 'go cache daemon stop_grace_period missing from the harness service' >&2; exit 1; }
+grep -Fxq '      - /tmp/go-cache-daemon:rw,noexec,nosuid,nodev,size=8589934592,mode=1777' "$TMP/daemon" || { echo 'go cache daemon tmpfs mount missing or wrongly sized' >&2; exit 1; }
+# The hard cap sizes the tmpfs: 2 GB plus the 2 GB headroom.
+env -i PATH="$PATH" HOME="$home" HOST_HOME="$home" GO_CACHE_DAEMON=yes GO_CACHE_DAEMON_RAM_HARD_MAX=2GB \
+  bash -euo pipefail -c 'source "$1"; toolchain_compose_yaml' _ "$ROOT/bin/lib/toolchains.sh" > "$TMP/daemon-override-2g.yml"
+env -i "${common[@]}" GO_CACHE_DAEMON=yes docker compose --env-file /dev/null \
+  -f docker-compose.yml -f "$TMP/daemon-override-2g.yml" config > "$TMP/daemon-2g"
+grep -Fxq '      - /tmp/go-cache-daemon:rw,noexec,nosuid,nodev,size=4294967296,mode=1777' "$TMP/daemon-2g" || { echo 'go cache daemon tmpfs not sized from the hard cap' >&2; exit 1; }
+# A user override that already mounts a tmpfs on /tmp keeps both mounts.
+cat > "$TMP/user-tmpfs.yml" <<'EOF'
+services:
+  harness:
+    tmpfs:
+      - /tmp
+EOF
+env -i "${common[@]}" GO_CACHE_DAEMON=yes docker compose --env-file /dev/null \
+  -f docker-compose.yml -f "$TMP/user-tmpfs.yml" -f "$TMP/daemon-override.yml" config > "$TMP/daemon-user-tmpfs"
+grep -Fxq '      - /tmp' "$TMP/daemon-user-tmpfs" || { echo 'user tmpfs on /tmp lost' >&2; exit 1; }
+grep -Fxq '      - /tmp/go-cache-daemon:rw,noexec,nosuid,nodev,size=8589934592,mode=1777' "$TMP/daemon-user-tmpfs" || { echo 'go cache daemon tmpfs missing with a user tmpfs on /tmp' >&2; exit 1; }
 # The flag off renders no daemon environment at all.
 if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' "$TMP/out"; then exit 1; fi
 grep -Fq 'ARG GO_CACHE_DAEMON=""' Dockerfile

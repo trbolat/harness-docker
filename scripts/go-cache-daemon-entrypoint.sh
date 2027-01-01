@@ -30,6 +30,18 @@ if [[ "${GO_CACHE_DAEMON:-}" == yes ]]; then
     --rpc-timeout "${GO_CACHE_DAEMON_RPC_TIMEOUT:?GO_CACHE_DAEMON_RPC_TIMEOUT must be set when GO_CACHE_DAEMON=yes}"
     --log-dir "${GO_CACHE_DAEMON_LOG_DIR:?GO_CACHE_DAEMON_LOG_DIR must be set when GO_CACHE_DAEMON=yes}"
   )
+  go_cache_daemon_ram_fs_path="$GO_CACHE_DAEMON_RAM_DIR"
+  while [[ ! -e "$go_cache_daemon_ram_fs_path" ]]; do
+    go_cache_daemon_ram_fs_path="$(dirname "$go_cache_daemon_ram_fs_path")"
+  done
+  if ! go_cache_daemon_ram_fs="$(stat -f -c %T "$go_cache_daemon_ram_fs_path" 2>/dev/null)"; then
+    echo "GO_CACHE_DAEMON_RAM_DIR $GO_CACHE_DAEMON_RAM_DIR: cannot determine the filesystem type of $go_cache_daemon_ram_fs_path" >&2
+    exit 1
+  fi
+  if [[ "$go_cache_daemon_ram_fs" != tmpfs ]]; then
+    echo "GO_CACHE_DAEMON_RAM_DIR $GO_CACHE_DAEMON_RAM_DIR is on $go_cache_daemon_ram_fs, not a tmpfs; the daemon's RAM tier needs the tmpfs mount at /tmp/go-cache-daemon" >&2
+    exit 1
+  fi
   install -d -o "$HOST_USER" -g "$HOST_USER" /tmp/go-cache-daemon \
     "$GO_CACHE_DAEMON_RAM_DIR" "$go_cache_daemon_fallback_dir" \
     "$GO_CACHE_DAEMON_DISK_DIR" "$GO_CACHE_DAEMON_LOG_DIR"

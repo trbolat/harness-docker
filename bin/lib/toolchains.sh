@@ -430,6 +430,39 @@ print_toolchain_summary() {
   [[ -z "$slackcli_mount" ]] || printf '          %s\n' "$slackcli_mount"
 }
 
+# The daemon's byte-size grammar: a positive byte count, or a positive number
+# with MB or GB (binary units).
+go_cache_daemon_bytesize() {
+  local text="$1" number unit_shift max
+  case "$text" in
+    *MB) number="${text%MB}"; unit_shift=20 ;;
+    *GB) number="${text%GB}"; unit_shift=30 ;;
+    *) number="$text"; unit_shift=0 ;;
+  esac
+  [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 1
+  case "$unit_shift" in
+    20) max=8796093022207 ;;
+    30) max=8589934591 ;;
+    *) max=9223372036854775807 ;;
+  esac
+  if ((${#number} > ${#max})); then
+    return 1
+  fi
+  if ((${#number} == ${#max})) && ((10#$number > 10#$max)); then
+    return 1
+  fi
+  printf '%s' $(( number << unit_shift ))
+}
+
+# The daemon's tmpfs holds the RAM tier, its staging files, the socket and the
+# fallback directory, so it is the hard cap plus headroom for the rest.
+go_cache_daemon_tmpfs_bytes() {
+  local bytes
+  bytes=$(go_cache_daemon_bytesize "$1") || return 1
+  if ((bytes > 9223372036854775807 - 2147483648)); then return 1; fi
+  printf '%s' $((bytes + 2147483648))
+}
+
 # Mirrors Go's quoted.Split of GOCACHEPROG: a word with whitespace or quotes
 # is wrapped in single or double quotes, and one with both cannot be written.
 go_cache_daemon_quote_word() {
@@ -503,8 +536,8 @@ toolchain_compose_go_cache_daemon_env() {
 # The cargo registry/git, Go package and sccache caches are mounted read-write
 # from the host (see docs/security.md, Known limitations).
 toolchain_compose_yaml() {
-  local volumes="" env="" cargo_home dir sccache_dir sccache_size sccache_ok mirror_cargo slackcli_dir
-  local stop_grace=""
+  local volumes="" tmpfs="" env="" cargo_home dir sccache_dir sccache_size sccache_ok mirror_cargo slackcli_dir
+  local stop_grace="" daemon_hard_max daemon_tmpfs_size
   # The browser driver variables come from here rather than the image so the
   # image never carries them set-but-empty with the toolchain off: an empty
   # PUPPETEER_EXECUTABLE_PATH would still override a project's .puppeteerrc.
@@ -651,15 +684,25 @@ toolchain_compose_yaml() {
   # The controller does not validate the values' syntax: the binary does at
   # container start. See docs/setup.md and docs/go-cache-daemon-spec.md.
   if [[ "${GO_CACHE_DAEMON:-no}" == yes ]]; then
+    daemon_hard_max="${GO_CACHE_DAEMON_RAM_HARD_MAX:-6GB}"
+    if ! daemon_tmpfs_size=$(go_cache_daemon_tmpfs_bytes "$daemon_hard_max"); then
+      echo "Error: GO_CACHE_DAEMON_RAM_HARD_MAX must be a positive number of bytes, NNMB or NNGB (got '$daemon_hard_max')" >&2
+      return 1
+    fi
+    # The daemon's own tmpfs keeps its RAM tier off the shared /tmp and the
+    # writable layer. Nothing below it is executed, so it keeps Docker's
+    # noexec; the socket and directories need the host user to write there.
+    tmpfs+=$'\n      - /tmp/go-cache-daemon:rw,noexec,nosuid,nodev,size='"$daemon_tmpfs_size"$',mode=1777'
     [[ -n "$env" ]] || env=$'\n    environment:'
     env+="$(toolchain_compose_go_cache_daemon_env)"
     # The daemon may wait up to its 10 s client grace before flushing, so the
     # default docker stop timeout would kill it mid-flush.
     stop_grace=$'\n    stop_grace_period: 30s'
   fi
-  [[ -n "$volumes$env$stop_grace" ]] || return 0
+  [[ -n "$volumes$tmpfs$env$stop_grace" ]] || return 0
   printf 'services:\n  harness:'
   [[ -z "$volumes" ]] || printf '\n    volumes:%s' "$volumes"
+  [[ -z "$tmpfs" ]] || printf '\n    tmpfs:%s' "$tmpfs"
   [[ -z "$env" ]] || printf '%s' "$env"
   [[ -z "$stop_grace" ]] || printf '%s' "$stop_grace"
   printf '\n'
