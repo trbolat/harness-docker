@@ -53,24 +53,17 @@ fi
 
 # Runs the container command as the host user with the supervisor alive.
 # scripts/entrypoint.sh calls this instead of its exec when GO_CACHE_DAEMON is
-# yes: the command runs in the background so docker stop's SIGTERM, sent to
-# the whole process group by TINI_KILL_PROCESS_GROUP, is trapped here while the
-# supervisor forwards it to the daemon. Once the command has ended this waits
-# for the supervisor, so the daemon's shutdown flush finishes, and returns the
-# command's status. The trap has a handler instead of ignoring TERM, whose
-# ignore the children would inherit.
+# yes. The command stays in the foreground: a background job of a
+# non-interactive shell ignores SIGINT and SIGQUIT, and bash's wait loses the
+# command's status when a group signal interrupts it. Once the command has
+# ended this tells the supervisor to stop if it did not already receive docker
+# stop's group signal, and waits for the daemon's shutdown flush, returning the
+# command's status.
 go_cache_daemon_run_command() {
-  local command_pid status=0
+  local status=0
   go_cache_daemon_stopping=0
   trap 'go_cache_daemon_stopping=1' TERM INT
-  # <&0 keeps the command's stdin: a background job of a non-interactive shell
-  # would otherwise read /dev/null.
-  gosu "$HOST_USER" "$@" <&0 &
-  command_pid=$!
-  while true; do
-    if wait "$command_pid"; then status=0; else status=$?; fi
-    kill -0 "$command_pid" 2>/dev/null || break
-  done
+  if gosu "$HOST_USER" "$@"; then status=0; else status=$?; fi
   # docker stop's group signal already reached the supervisor; a command that
   # ended on its own did not, so it is told to stop here.
   if [[ "$go_cache_daemon_stopping" == 0 ]]; then

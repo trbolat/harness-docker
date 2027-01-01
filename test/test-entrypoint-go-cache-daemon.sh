@@ -72,8 +72,10 @@ if [[ "${1:-}" == client && "${2:-}" == --check && "${FAKE_CLIENT_CHECK_FAIL:-}"
 fi
 if [[ "${1:-}" == supervise && "${2:-}" != --check && "${FAKE_SUPERVISOR_HOLD:-}" == 1 ]]; then
   # Stands in for the supervisor: it stays until SIGTERM, then spends
-  # FAKE_FLUSH_SECONDS finishing the daemon's shutdown flush.
+  # FAKE_FLUSH_SECONDS finishing the daemon's shutdown flush. It marks itself
+  # ready only after the trap is in place, so a test's signal cannot race it.
   trap 'sleep "${FAKE_FLUSH_SECONDS:-0}"; printf "%s\n" flushed >> "$DAEMON_LOG"; exit 0' TERM
+  if [[ -n "${FAKE_READY_FILE:-}" ]]; then printf '%s\n' ready > "$FAKE_READY_FILE"; fi
   while true; do sleep 0.05; done
 fi
 DAEMON
@@ -252,11 +254,15 @@ fi
 if env "${unset_args[@]}" PATH="$FAKE_BIN:$PATH" HOST_USER=tester \
     GOSU_LOG="$GOSU_LOG" DAEMON_LOG="$DAEMON_LOG" INSTALL_LOG="$INSTALL_LOG" \
     FAKE_DAEMON="$FAKE_BIN/go-cache-daemon" FAKE_SUPERVISOR_HOLD=1 FAKE_FLUSH_SECONDS=0.6 \
+    FAKE_READY_FILE="$TMP_ROOT/supervisor-ready" \
     "${daemon_settings[@]}" \
     python3 - "$HELPER" > "$TMP_ROOT/lifecycle.out" 2>&1 <<'PY'
 import os, signal, subprocess, sys, time
 helper = sys.argv[1]
 script = '. "$1"; shift; go_cache_daemon_run_command "$@"'
+ready_path = os.environ["FAKE_READY_FILE"]
+if os.path.exists(ready_path):
+    os.unlink(ready_path)
 proc = subprocess.Popen(
     ["bash", "-euo", "pipefail", "-c", script, "_", helper, "sleep", "1000"],
     start_new_session=True,
@@ -264,11 +270,11 @@ proc = subprocess.Popen(
 log_path = os.environ["DAEMON_LOG"]
 deadline = time.time() + 5
 while time.time() < deadline:
-    if os.path.exists(log_path) and "supervise" in open(log_path).read():
+    if os.path.exists(ready_path):
         break
     time.sleep(0.01)
 else:
-    raise SystemExit("supervisor did not start")
+    raise SystemExit("supervisor did not become ready")
 os.killpg(proc.pid, signal.SIGTERM)
 started = time.time()
 status = proc.wait(10)
@@ -282,6 +288,57 @@ then
   ok "lifecycle: a group TERM waits for the supervisor's flush before exiting"
 else
   fail "lifecycle: a group TERM waits for the supervisor's flush before exiting ($(cat "$TMP_ROOT/lifecycle.out"))"
+fi
+
+# A command that traps TERM and exits with its own code keeps that status when
+# docker stop signals the whole group.
+: > "$DAEMON_LOG"
+if env "${unset_args[@]}" PATH="$FAKE_BIN:$PATH" HOST_USER=tester \
+    GOSU_LOG="$GOSU_LOG" DAEMON_LOG="$DAEMON_LOG" INSTALL_LOG="$INSTALL_LOG" \
+    FAKE_DAEMON="$FAKE_BIN/go-cache-daemon" FAKE_SUPERVISOR_HOLD=1 FAKE_FLUSH_SECONDS=0.6 \
+    FAKE_READY_FILE="$TMP_ROOT/supervisor-ready" \
+    "${daemon_settings[@]}" \
+    python3 - "$HELPER" > "$TMP_ROOT/lifecycle-status.out" 2>&1 <<'PY'
+import os, signal, subprocess, sys, time
+helper = sys.argv[1]
+script = '. "$1"; shift; go_cache_daemon_run_command "$@"'
+ready_path = os.environ["FAKE_READY_FILE"]
+if os.path.exists(ready_path):
+    os.unlink(ready_path)
+proc = subprocess.Popen(
+    ["bash", "-euo", "pipefail", "-c", script, "_", helper, "bash", "-c",
+     "trap 'exit 3' TERM; while :; do sleep 0.05; done"],
+    start_new_session=True,
+)
+log_path = os.environ["DAEMON_LOG"]
+deadline = time.time() + 5
+while time.time() < deadline:
+    if os.path.exists(ready_path):
+        break
+    time.sleep(0.01)
+else:
+    raise SystemExit("supervisor did not become ready")
+os.killpg(proc.pid, signal.SIGTERM)
+started = time.time()
+status = proc.wait(10)
+elapsed = time.time() - started
+log = open(log_path).read()
+assert status == 3, status
+assert elapsed >= 0.5, elapsed
+assert "flushed" in log, log
+PY
+then
+  ok "lifecycle: a group TERM keeps the status of a command that traps TERM"
+else
+  fail "lifecycle: a group TERM keeps the status of a command that traps TERM ($(cat "$TMP_ROOT/lifecycle-status.out"))"
+fi
+
+# The command keeps the default dispositions of SIGINT and SIGQUIT.
+sigign=$(run_lifecycle bash -c 'grep ^SigIgn: /proc/self/status' | awk '{print $2}')
+if [[ -n "$sigign" ]] && (((16#$sigign & 6) == 0)); then
+  ok "lifecycle: the command does not ignore SIGINT or SIGQUIT"
+else
+  fail "lifecycle: the command does not ignore SIGINT or SIGQUIT (SigIgn: ${sigign:-missing})"
 fi
 
 # The entrypoint wires the hook in right after the trim hook and ahead of its
