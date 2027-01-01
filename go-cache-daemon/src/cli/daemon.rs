@@ -23,6 +23,7 @@ const DEFINED: &[(&str, Kind, &str)] = &[
     ("hint-mode", Kind::Text, "what forget-worktree does: drop|demote"),
     ("promote-on-disk-hit", Kind::Bool, "true|false: copy a disk hit into RAM"),
     ("watch-worktrees", Kind::Text, "how often to look for removed worktrees and forget them: <dur>|none"),
+    ("idle-shrink", Kind::Duration, "how long without a client before the RAM tier is emptied"),
     ("stats-interval", Kind::Duration, "time between two stats samples"),
     ("flush-on-shutdown", Kind::Bool, "true|false: write the admitted RAM entries to disk on a clean shutdown"),
     ("log-dir", Kind::Text, "directory the daemon writes its stats and events under"),
@@ -41,6 +42,7 @@ pub(super) fn config_from(args: &[String]) -> Result<Config, Failure> {
     flags.parse(args)?;
     flags.require_only_flags()?;
     let stats_interval = flags.positive_duration("stats-interval")?;
+    let idle_shrink = flags.positive_duration("idle-shrink")?;
     let mut errors = Vec::new();
     let store = store_config(&mut flags, &mut errors);
     let watch_worktrees =
@@ -62,6 +64,7 @@ pub(super) fn config_from(args: &[String]) -> Result<Config, Failure> {
         store,
         log_dir,
         stats_interval,
+        idle_shrink,
         flush_on_shutdown: flags.boolean("flush-on-shutdown"),
         inject_delay: injected_delay(&flags, "inject-delay"),
         watch_worktrees,

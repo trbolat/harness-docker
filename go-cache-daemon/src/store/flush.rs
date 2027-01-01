@@ -23,6 +23,25 @@ impl Store {
         }
         locked.moves_since(before)
     }
+
+    /// Empties the RAM tier, writing the admitted entries back to disk and
+    /// dropping the rest; pinned files stay.
+    pub fn empty_ram(&self) -> TierMoves {
+        let mut locked = self.lock();
+        let before = locked.tier_moves();
+        // Collecting first bounds the work: a build that starts meanwhile loses
+        // only what it has not pinned, never its own new files.
+        let ids = locked.ram_queue.ids();
+        for id in ids {
+            if locked.outputs.get(&id).is_some_and(|output| output.ram_rank.is_some()) {
+                locked.evict_from_ram(id);
+            }
+        }
+        if locked.ram_bytes + locked.ram_reserved <= locked.store.ram_max {
+            locked.end_hard_cap_episode();
+        }
+        locked.moves_since(before)
+    }
 }
 
 impl Locked<'_> {

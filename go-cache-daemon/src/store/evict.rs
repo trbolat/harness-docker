@@ -70,7 +70,7 @@ impl Locked<'_> {
         true
     }
 
-    fn evict_from_ram(&mut self, id: OutputId) {
+    pub(super) fn evict_from_ram(&mut self, id: OutputId) {
         let on_disk = self.output(id).on_disk;
         self.counters.evictions_ram += 1;
         if on_disk {

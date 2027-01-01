@@ -3,6 +3,7 @@
 mod background;
 mod connection;
 mod events;
+mod idle;
 mod recording;
 mod session;
 mod stats;
@@ -16,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::logs::{EventLog, LineFile, LogDir, Source};
 use crate::store::{self, Store};
@@ -32,6 +33,8 @@ pub struct Config {
     pub store: store::Config,
     pub log_dir: PathBuf,
     pub stats_interval: Duration,
+    /// How long without a client before the RAM tier is emptied.
+    pub idle_shrink: Duration,
     /// Writes the admitted RAM entries to disk on a clean stop.
     pub flush_on_shutdown: bool,
     pub inject_delay: Duration,
@@ -60,6 +63,9 @@ struct Sessions {
     activity: Activity,
     /// The live connections of every worktree root a hello named.
     roots: HashMap<String, i64>,
+    /// When the last client closed; None while one is live or nobody has used
+    /// the daemon.
+    idle_since: Option<Instant>,
 }
 
 /// Why the daemon stops serving.
@@ -114,6 +120,7 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     if let Some(every) = config.watch_worktrees {
         housekeeping.push(watch::start(daemon.clone(), every));
     }
+    housekeeping.push(idle::start(daemon.clone(), config.idle_shrink));
     // Clients closing during the drain still ask for a trim.
     let trimming = Trimming::start(daemon.clone(), asked_trims);
     let closing = Arc::new(AtomicBool::new(false));

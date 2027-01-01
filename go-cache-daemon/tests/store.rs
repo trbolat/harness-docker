@@ -492,3 +492,28 @@ fn a_refused_promotion_reaches_the_hard_cap_without_a_spill() {
         _ => panic!("not a hard cap event"),
     }
 }
+
+#[test]
+fn emptying_ram_writes_admitted_entries_and_keeps_pinned_files() {
+    let scratch = Scratch::new();
+    let settings = Settings { ram_max: 1000, admit: "size_lt:100", ..DEFAULTS };
+    let store = open(&scratch, settings);
+    put_released(&store, "small", &body("s", 50));
+    put_released(&store, "large", &body("l", 200));
+    let lease = store.new_lease("/w");
+    let pinned = put(&store, &lease, "pinned", &body("p", 60));
+
+    let moves = store.empty_ram();
+
+    assert_eq!(
+        (moves.entries_written, moves.entries_dropped, moves.bytes_dropped, moves.bytes_written > 50,),
+        (1, 1, 200, true)
+    );
+    let snapshot = store.snapshot();
+    assert_eq!((snapshot.ram_bytes, snapshot.pinned_bytes, snapshot.disk_bytes), (60, 60, 50));
+    assert_eq!(std::fs::read_to_string(&pinned).unwrap(), body("p", 60));
+    assert_eq!(get(&store, "small"), Some(body("s", 50)), "served from disk");
+    assert!(get(&store, "large").is_none(), "the unadmitted entry was dropped");
+    assert_eq!(get(&store, "pinned"), Some(body("p", 60)), "the pinned entry stayed in RAM");
+    store.release(&lease);
+}

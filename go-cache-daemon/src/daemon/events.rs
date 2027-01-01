@@ -21,6 +21,15 @@ impl Daemon {
         });
     }
 
+    pub fn record_idle_shrink(&self, moves: TierMoves) {
+        self.events.record("idle_shrink", now_unix_nanos(), |object| {
+            object.int("entries_written", moves.entries_written);
+            object.int("bytes_written", moves.bytes_written);
+            object.int("entries_dropped", moves.entries_dropped);
+            object.int("bytes_dropped", moves.bytes_dropped);
+        });
+    }
+
     pub fn record_worktree_drop(&self, root: &str, result: &HintResult) {
         self.events.record("worktree_drop", now_unix_nanos(), |object| {
             object.string("root", root);

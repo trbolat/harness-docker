@@ -22,6 +22,7 @@ impl Daemon {
         }
         sessions.activity.clients_total += 1;
         sessions.activity.clients_live += 1;
+        sessions.idle_since = None;
         *sessions.roots.entry(hello.worktree.clone()).or_default() += 1;
         let lease = self.store.new_lease(&hello.worktree);
         Ok(Session { hello, lease })
@@ -33,6 +34,9 @@ impl Daemon {
         self.remove_left_behind(session.hello.pid);
         let mut sessions = self.sessions.lock().unwrap();
         sessions.activity.clients_live -= 1;
+        if sessions.activity.clients_live == 0 {
+            sessions.idle_since = Some(Instant::now());
+        }
         *sessions.roots.get_mut(&session.hello.worktree).expect("the root of a live session stays listed") -= 1;
         drop(sessions);
         self.session_ended.notify_all();

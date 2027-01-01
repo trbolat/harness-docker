@@ -192,3 +192,54 @@ fn the_watcher_forgets_a_removed_worktree_once_nobody_is_in_it() {
     assert_eq!(dropped[0].string("root").unwrap(), dead);
     assert_eq!((dropped[0].int("entries").unwrap(), dropped[0].int("bytes").unwrap()), (1, 9));
 }
+
+fn idle_shrinks(log: &Path) -> Vec<go_cache_daemon::json::Value> {
+    log_events(log).into_iter().filter(|event| event.string("event").unwrap() == "idle_shrink").collect()
+}
+
+#[test]
+fn an_idle_daemon_empties_its_ram_once_per_idle_period() {
+    let scratch = Scratch::new();
+    let log = scratch.path("log");
+    let daemon = Daemon::start(&scratch, &[("admit", "size_lt:100"), ("idle-shrink", "200ms")]);
+    let session = connect(&scratch);
+    put(&session, 1, &[b's'; 50]);
+    put(&session, 2, &[b'l'; 500]);
+
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(idle_shrinks(Path::new(&log)).is_empty(), "an idle shrink while a client is connected");
+
+    close(&session);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while idle_shrinks(Path::new(&log)).is_empty() {
+        assert!(Instant::now() < deadline, "no idle shrink: {}", daemon.log());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(daemon.counter("ram_bytes"), 0);
+    let shrinks = idle_shrinks(Path::new(&log));
+    assert_eq!(shrinks.len(), 1);
+    assert_eq!(
+        (
+            shrinks[0].int("entries_written").unwrap(),
+            shrinks[0].int("entries_dropped").unwrap(),
+            shrinks[0].int("bytes_dropped").unwrap(),
+        ),
+        (1, 1, 500)
+    );
+    assert!(shrinks[0].int("bytes_written").unwrap() > 0);
+
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(idle_shrinks(Path::new(&log)).len(), 1, "more than one shrink in one idle period");
+
+    let next = connect(&scratch);
+    assert!(!get(&next, 1).miss, "the admitted entry was not kept on disk");
+    assert!(get(&next, 2).miss, "the unadmitted entry was not dropped");
+    close(&next);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while idle_shrinks(Path::new(&log)).len() < 2 {
+        assert!(Instant::now() < deadline, "no second idle shrink: {}", daemon.log());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(idle_shrinks(Path::new(&log)).len(), 2);
+    daemon.shutdown();
+}

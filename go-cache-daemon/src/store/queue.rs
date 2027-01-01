@@ -45,4 +45,9 @@ impl Queue {
     pub fn next(&self) -> Option<OutputId> {
         self.0.first().map(|(_, id)| *id)
     }
+
+    /// Every queued output, in eviction order.
+    pub fn ids(&self) -> Vec<OutputId> {
+        self.0.iter().map(|(_, id)| *id).collect()
+    }
 }

@@ -286,6 +286,8 @@ fn a_wrong_command_line_is_refused_with_its_exit_code() {
         (1, with("--admit=sometimes")),
         (1, with("--hint-mode=keep --disk-max=2TB")),
         (1, with("--evict=lru")),
+        (1, with("--idle-shrink=0s")),
+        (1, with("--idle-shrink=none")),
         (1, with("--stats-interval=0s")),
         (1, with("--flush-on-shutdown false")),
         (2, words("stats")),

@@ -60,6 +60,7 @@ pub fn daemon_flags(scratch: &Scratch) -> Vec<(&'static str, String)> {
         ("hint-mode", "drop".into()),
         ("promote-on-disk-hit", "true".into()),
         ("watch-worktrees", "none".into()),
+        ("idle-shrink", "1h".into()),
         ("stats-interval", "1s".into()),
         ("flush-on-shutdown", "false".into()),
         ("log-dir", scratch.path("log")),
