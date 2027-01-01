@@ -968,14 +968,17 @@ RUN chmod +x /usr/bin/git /usr/bin/docker /usr/local/bin/entrypoint.sh /usr/loca
 # for `go tool`, `go run` and `go generate` so they keep Go's own executable
 # cache. guard-bin is ahead of the mise shims and /usr/local/go/bin on PATH, and
 # scripts/profile-path.sh puts it back in login shells. `supervise --check` with
-# no flags must be refused, which proves the binary executes in this image.
+# no flags must exit 2, which proves the binary executes in this image; any
+# other status, including a binary that cannot run, fails the build.
 ARG GO_CACHE_DAEMON=""
 RUN set -eu; \
     if [ "$GO_CACHE_DAEMON" = yes ]; then \
       test -x /usr/local/bin/go-cache-daemon; \
       ln -sf /usr/local/bin/go-cache-daemon /usr/local/lib/harness-docker/guard-bin/go; \
-      if /usr/local/bin/go-cache-daemon supervise --check >/dev/null 2>&1; then \
-        echo 'go-cache-daemon supervise --check accepted an empty flag list' >&2; \
+      check_status=0; \
+      /usr/local/bin/go-cache-daemon supervise --check >/dev/null 2>&1 || check_status=$?; \
+      if [ "$check_status" -ne 2 ]; then \
+        echo "go-cache-daemon supervise --check exited $check_status, expected 2" >&2; \
         exit 1; \
       fi; \
     fi

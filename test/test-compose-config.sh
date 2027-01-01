@@ -113,6 +113,7 @@ grep -Fxq '      - /tmp/go-cache-daemon:rw,noexec,nosuid,nodev,size=8589934592,m
 if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' "$TMP/out"; then exit 1; fi
 grep -Fq 'ARG GO_CACHE_DAEMON=""' Dockerfile
 grep -Fq 'COPY --from=build-go-cache-daemon /out/ /' Dockerfile
+grep -Fq 'if [ "$check_status" -ne 2 ]; then' Dockerfile || { echo 'the image check must require exit status 2 from the daemon binary' >&2; exit 1; }
 if grep -Eq '^ENV (GO_CACHE_DAEMON|GOCACHEPROG|TINI_KILL_PROCESS_GROUP)' Dockerfile; then echo 'go cache daemon variables must not be image ENV' >&2; exit 1; fi
 if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' docker-compose.yml; then echo 'go cache daemon variables must not be in the base compose file' >&2; exit 1; fi
 echo 'compose config: ok'
