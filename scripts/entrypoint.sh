@@ -260,5 +260,12 @@ chown "$HOST_USER:$HOST_USER" "$HOST_HOME/.config"
 # shellcheck source=scripts/go-cache-daemon-entrypoint.sh
 . /usr/local/lib/harness-docker/go-cache-daemon-entrypoint.sh
 
+# ── Run CMD; with the daemon on, wait for its shutdown flush ────
+if [[ "${GO_CACHE_DAEMON:-}" == yes ]]; then
+  go_cache_daemon_status=0
+  go_cache_daemon_run "$@" || go_cache_daemon_status=$?
+  exit "$go_cache_daemon_status"
+fi
+
 # ── Drop to host user and exec CMD ──────────────────────────────
 exec gosu "$HOST_USER" "$@"

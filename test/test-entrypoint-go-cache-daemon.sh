@@ -32,13 +32,13 @@ cat > "$FAKE_BIN/gosu" <<GOSU
 #!/bin/bash
 set -euo pipefail
 shift # drop the user
-if [[ "\${1:-}" != "/usr/local/bin/go-cache-daemon" ]]; then
-  echo "unexpected gosu invocation: \$*" >&2
-  exit 99
+if [[ "\${1:-}" == "/usr/local/bin/go-cache-daemon" ]]; then
+  shift # drop the binary
+  printf '%s\n' "\$*" >> "$GOSU_LOG"
+  exec "\$FAKE_DAEMON" "\$@"
 fi
-shift # drop the binary
-printf '%s\n' "\$*" >> "$GOSU_LOG"
-exec "\$FAKE_DAEMON" "\$@"
+# The container command: run it as the host user would.
+exec "\$@"
 GOSU
 chmod +x "$FAKE_BIN/gosu"
 
@@ -57,6 +57,12 @@ printf '%s\n' "$*" >> "$DAEMON_LOG"
 if [[ "${1:-}" == supervise && "${2:-}" == --check && "${FAKE_CHECK_FAIL:-}" == 1 ]]; then
   echo "go-cache-daemon: invalid value for --disk-max" >&2
   exit 1
+fi
+if [[ "${1:-}" == supervise && "${2:-}" != --check && "${FAKE_SUPERVISOR_HOLD:-}" == 1 ]]; then
+  # Stands in for the supervisor: it stays until SIGTERM, then spends
+  # FAKE_FLUSH_SECONDS finishing the daemon's shutdown flush.
+  trap 'sleep "${FAKE_FLUSH_SECONDS:-0}"; printf "%s\n" flushed >> "$DAEMON_LOG"; exit 0' TERM
+  while true; do sleep 0.05; done
 fi
 DAEMON
 chmod +x "$FAKE_BIN/go-cache-daemon"
@@ -112,6 +118,18 @@ run_hook_without_variables() {
     GOSU_LOG="$GOSU_LOG" DAEMON_LOG="$DAEMON_LOG" INSTALL_LOG="$INSTALL_LOG" \
     FAKE_DAEMON="$FAKE_BIN/go-cache-daemon" \
     bash -euo pipefail -c '. "$1"; wait' _ "$HELPER"
+}
+
+# Sources the hook with the daemon on and runs the command through the
+# entrypoint's go_cache_daemon_run, with the fake supervisor held open until
+# it gets SIGTERM.
+run_lifecycle() { # command...
+  : > "$GOSU_LOG"; : > "$DAEMON_LOG"; : > "$INSTALL_LOG"
+  env "${unset_args[@]}" PATH="$FAKE_BIN:$PATH" HOST_USER=tester \
+    GOSU_LOG="$GOSU_LOG" DAEMON_LOG="$DAEMON_LOG" INSTALL_LOG="$INSTALL_LOG" \
+    FAKE_DAEMON="$FAKE_BIN/go-cache-daemon" FAKE_SUPERVISOR_HOLD=1 \
+    "${daemon_settings[@]}" \
+    bash -euo pipefail -c '. "$1"; shift; go_cache_daemon_run "$@"' _ "$HELPER" "$@"
 }
 
 echo
@@ -198,16 +216,68 @@ else
   fail "failing --check: hook fails on the check, no supervisor started (output: $out)"
 fi
 
+# The command's status is the entrypoint's status, and the supervisor is told
+# to stop and waited for even when the command ended on its own.
+: > "$DAEMON_LOG"
+lifecycle_status=0
+run_lifecycle bash -c 'sleep 0.2; exit 7' || lifecycle_status=$?
+if [[ $lifecycle_status -eq 7 ]] && grep -Fxq flushed "$DAEMON_LOG" \
+   && grep -q '^supervise --' "$DAEMON_LOG"; then
+  ok "lifecycle: exits with the command's status after stopping the supervisor"
+else
+  fail "lifecycle: exits with the command's status after stopping the supervisor (status $lifecycle_status)"
+fi
+
+# On a group TERM the entrypoint waits for the supervisor's slow flush before
+# returning the command's status.
+: > "$DAEMON_LOG"
+if env "${unset_args[@]}" PATH="$FAKE_BIN:$PATH" HOST_USER=tester \
+    GOSU_LOG="$GOSU_LOG" DAEMON_LOG="$DAEMON_LOG" INSTALL_LOG="$INSTALL_LOG" \
+    FAKE_DAEMON="$FAKE_BIN/go-cache-daemon" FAKE_SUPERVISOR_HOLD=1 FAKE_FLUSH_SECONDS=0.6 \
+    "${daemon_settings[@]}" \
+    python3 - "$HELPER" > "$TMP_ROOT/lifecycle.out" 2>&1 <<'PY'
+import os, signal, subprocess, sys, time
+helper = sys.argv[1]
+script = '. "$1"; shift; go_cache_daemon_run "$@"'
+proc = subprocess.Popen(
+    ["bash", "-euo", "pipefail", "-c", script, "_", helper, "sleep", "1000"],
+    start_new_session=True,
+)
+log_path = os.environ["DAEMON_LOG"]
+deadline = time.time() + 5
+while time.time() < deadline:
+    if os.path.exists(log_path) and "supervise" in open(log_path).read():
+        break
+    time.sleep(0.01)
+else:
+    raise SystemExit("supervisor did not start")
+os.killpg(proc.pid, signal.SIGTERM)
+started = time.time()
+status = proc.wait(10)
+elapsed = time.time() - started
+log = open(log_path).read()
+assert status == 143, status
+assert elapsed >= 0.5, elapsed
+assert "flushed" in log, log
+PY
+then
+  ok "lifecycle: a group TERM waits for the supervisor's flush before exiting"
+else
+  fail "lifecycle: a group TERM waits for the supervisor's flush before exiting ($(cat "$TMP_ROOT/lifecycle.out"))"
+fi
+
 # The entrypoint wires the hook in right after the trim hook and ahead of its
 # final exec.
 trim_no="$(grep -Fn '. /usr/local/lib/harness-docker/go-cache-entrypoint.sh' "$ROOT/scripts/entrypoint.sh" | head -n 1 | cut -d: -f1 || true)"
 daemon_no="$(grep -Fn '. /usr/local/lib/harness-docker/go-cache-daemon-entrypoint.sh' "$ROOT/scripts/entrypoint.sh" | head -n 1 | cut -d: -f1 || true)"
+run_no="$(grep -Fn 'go_cache_daemon_run "$@"' "$ROOT/scripts/entrypoint.sh" | head -n 1 | cut -d: -f1 || true)"
 exec_no="$(grep -n '^exec gosu' "$ROOT/scripts/entrypoint.sh" | head -n 1 | cut -d: -f1 || true)"
-if [[ -n "$trim_no" && -n "$daemon_no" && -n "$exec_no" ]] \
-   && (( trim_no < daemon_no && daemon_no < exec_no )); then
-  ok "entrypoint sources the daemon hook after the trim hook and before the exec"
+if [[ -n "$trim_no" && -n "$daemon_no" && -n "$run_no" && -n "$exec_no" ]] \
+   && (( trim_no < daemon_no && daemon_no < run_no && run_no < exec_no )) \
+   && grep -Fq 'go_cache_daemon_supervisor_pid=$!' "$HELPER"; then
+  ok "entrypoint sources the daemon hook after the trim hook, runs the daemon path before the exec, and remembers the supervisor pid"
 else
-  fail "entrypoint sources the daemon hook after the trim hook and before the exec"
+  fail "entrypoint sources the daemon hook after the trim hook, runs the daemon path before the exec, and remembers the supervisor pid"
 fi
 
 # The image installs the hook beside the trim hook and makes it executable.

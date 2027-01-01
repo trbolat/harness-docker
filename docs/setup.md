@@ -448,11 +448,15 @@ container-a
   malformed lines   4
 ```
 
-`docker stop` lets the daemon flush: compose's `init` would forward SIGTERM only
-to the exec'd command, so the controller sets `TINI_KILL_PROCESS_GROUP=1` with
-the daemon on, and the signal reaches the supervisor's process group; the
-supervisor forwards it to the daemon and waits for its shutdown flush before
-exiting.
+`docker stop` lets the daemon flush, within 30 s: with the daemon on the
+controller sets `TINI_KILL_PROCESS_GROUP=1` and `stop_grace_period: 30s` on the
+harness service. Compose's `init` would forward SIGTERM only to the exec'd
+command, so the entrypoint starts the command in the background, traps
+SIGTERM and SIGINT with a handler, waits for the command, then waits for the
+supervisor to finish the daemon's flush and exits with the command's status.
+The disk tier is in the container's writable layer, so only a stopped and
+started container keeps it; `docker compose down` or removing the container
+drops the layer and the disk tier anyway.
 
 ### Browser / E2E toolchain
 

@@ -38,6 +38,7 @@ for files in '-f docker-compose.yml' '-f docker-compose.yml -f config/docker-com
   env -i "${common[@]}" GO_CACHE_DAEMON=yes docker compose --env-file /dev/null "${compose_files[@]}" config > "$TMP/go-cache-daemon-arg"
   grep -Fxq '        GO_CACHE_DAEMON: "yes"' "$TMP/go-cache-daemon-arg"
   if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' "$TMP/out"; then echo 'go cache daemon environment present while the flag is off' >&2; exit 1; fi
+  if grep -q 'stop_grace_period' "$TMP/out"; then echo 'go cache daemon stop_grace_period present while the flag is off' >&2; exit 1; fi
   if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' "$TMP/go-cache-daemon-arg"; then echo 'go cache daemon environment must come from the controller override only' >&2; exit 1; fi
   if grep -Fq "$home/.config/mise" "$TMP/out"; then exit 1; fi
   # The driver variables come only from the controller's toolchain override,
@@ -109,6 +110,7 @@ done
 grep -Fq '      GOCACHEPROG: /usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/daemon.sock' "$TMP/daemon"
 grep -Fq -- "--fallback-dir /tmp/go-cache-daemon/fallback --rpc-timeout 10s --log-dir $home/.cache/go-cache-daemon/log" "$TMP/daemon"
 grep -Fxq '        GO_CACHE_DAEMON: "yes"' "$TMP/daemon"
+grep -Fxq '    stop_grace_period: 30s' "$TMP/daemon" || { echo 'go cache daemon stop_grace_period missing from the harness service' >&2; exit 1; }
 # The flag off renders no daemon environment at all.
 if grep -Eq 'GOCACHEPROG|GO_CACHE_DAEMON_|TINI_KILL_PROCESS_GROUP' "$TMP/out"; then exit 1; fi
 grep -Fq 'ARG GO_CACHE_DAEMON=""' Dockerfile

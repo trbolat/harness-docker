@@ -120,11 +120,22 @@ GOCACHEPROG=/usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/
 TINI_KILL_PROCESS_GROUP=1
 ```
 
-`TINI_KILL_PROCESS_GROUP` is required because compose's `init` (docker-init)
-forwards `docker stop`'s SIGTERM only to the exec'd CMD process; without it the
-background supervisor would be SIGKILLed before it could forward the signal and
-flush admitted entries. With it, the signal reaches the entrypoint's whole
-process group and `docker stop` lets the daemon flush.
+and `stop_grace_period: 30s` on the harness service.
+
+`TINI_KILL_PROCESS_GROUP` and `stop_grace_period` are what let `docker stop`
+flush the daemon. Compose's `init` (docker-init) forwards `docker stop`'s
+SIGTERM only to its main child, so without the first the supervisor would be
+SIGKILLed mid-flush; with it the signal reaches the entrypoint's whole process
+group. With the flag on, the entrypoint does not `exec` the CMD: it starts the
+CMD in the background as the host user, traps SIGTERM and SIGINT with a
+handler (not an ignored signal, which the children would inherit), waits for
+the CMD, then waits for the supervisor to finish the daemon's flush and exits
+with the CMD's status. The daemon may wait up to its 10 s client grace before
+flushing, so the override raises Docker's 10 s stop timeout to 30 s. `docker
+stop` therefore lets the daemon flush within 30 s. What it buys is limited:
+the disk tier lives in the container's writable layer, so only a container
+that is stopped and started again keeps it; `docker compose down` or removing
+the container drops the layer and the disk tier anyway.
 
 With the flag off the override adds nothing at all, not even empty variables.
 

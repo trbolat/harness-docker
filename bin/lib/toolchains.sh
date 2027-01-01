@@ -439,7 +439,7 @@ print_toolchain_summary() {
 # from the host (see docs/security.md, Known limitations).
 toolchain_compose_yaml() {
   local volumes="" env="" cargo_home dir quote sccache_dir sccache_size sccache_ok mirror_cargo slackcli_dir
-  local gocacheprog entry value
+  local gocacheprog entry value stop_grace=""
   # The browser driver variables come from here rather than the image so the
   # image never carries them set-but-empty with the toolchain off: an empty
   # PUPPETEER_EXECUTABLE_PATH would still override a project's .puppeteerrc.
@@ -616,9 +616,14 @@ toolchain_compose_yaml() {
     gocacheprog="/usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/daemon.sock --fallback-dir /tmp/go-cache-daemon/fallback --rpc-timeout ${GO_CACHE_DAEMON_RPC_TIMEOUT:-10s} --log-dir ${GO_CACHE_DAEMON_LOG_DIR:-$HOST_HOME/.cache/go-cache-daemon/log}"
     env+=$'\n      GOCACHEPROG: '"'${gocacheprog//$quote/$quote$quote}'"
     env+=$'\n      TINI_KILL_PROCESS_GROUP: \'1\''
+    # The daemon may wait up to its 10 s client grace before flushing, so the
+    # default docker stop timeout would kill it mid-flush.
+    stop_grace=$'\n    stop_grace_period: 30s'
   fi
-  [[ -n "$volumes$env" ]] || return 0
+  [[ -n "$volumes$env$stop_grace" ]] || return 0
   printf 'services:\n  harness:'
   [[ -z "$volumes" ]] || printf '\n    volumes:%s' "$volumes"
-  printf '%s\n' "$env"
+  [[ -z "$env" ]] || printf '%s' "$env"
+  [[ -z "$stop_grace" ]] || printf '%s' "$stop_grace"
+  printf '\n'
 }
