@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use go_cache_daemon::store::OutputId;
 use go_cache_daemon::wire::{CallError, Conn, Op, Request};
-use support::{BINARY, Daemon, Scratch, close, connect, connect_from, events_named, get, hello, log_events, put};
+use support::{
+    BINARY, Daemon, Scratch, close, connect, connect_from, events_named, get, hello, log_events, older_client_turn, put,
+};
 
 #[test]
 fn a_slow_request_does_not_delay_the_others_of_its_connection() {
@@ -203,6 +205,7 @@ fn an_idle_daemon_empties_its_ram_once_per_idle_period() {
 // alive.
 #[test]
 fn a_stale_run_directory_is_removed_once_no_older_client_is_alive() {
+    let _turn = older_client_turn();
     let scratch = Scratch::new();
     let log = scratch.path("log");
     let ram = scratch.0.join("ram");
@@ -267,6 +270,7 @@ fn a_stale_run_directory_is_removed_once_no_older_client_is_alive() {
 
 #[test]
 fn a_restart_holds_disk_cleanup_while_an_older_client_is_alive() {
+    let _turn = older_client_turn();
     let scratch = Scratch::new();
     let log = scratch.path("log");
     let first = Daemon::start(&scratch, &[("flush-on-shutdown", "true")]);

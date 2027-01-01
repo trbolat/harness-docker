@@ -7,6 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use go_cache_daemon::wire::{Conn, Hello, Op, Request, Response};
@@ -279,6 +280,13 @@ pub fn events_named(log_dir: &Path, name: &str) -> Vec<go_cache_daemon::json::Va
 
 pub fn log_stats(log_dir: &Path) -> Vec<go_cache_daemon::json::Value> {
     log_lines(log_dir, "stats")
+}
+
+/// Tests that keep a client process alive across a daemon start see each
+/// other's client in `/proc`, so they take turns.
+pub fn older_client_turn() -> MutexGuard<'static, ()> {
+    static TURN: OnceLock<Mutex<()>> = OnceLock::new();
+    TURN.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub fn wait_until(what: &str, timeout: Duration, mut ready: impl FnMut() -> bool) {
