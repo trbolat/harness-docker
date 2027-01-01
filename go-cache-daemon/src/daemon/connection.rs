@@ -25,7 +25,7 @@ struct Connection {
     /// The threads waiting for their turn to read.
     followers: AtomicUsize,
     writer: Mutex<UnixStream>,
-    unanswered: Unanswered,
+    unanswered_requests: Unanswered,
 }
 
 /// What belongs to the thread whose turn it is.
@@ -41,6 +41,7 @@ struct Reading {
 enum Work {
     Entry(Arc<Session>, Request),
     Control(Request),
+    Shutdown(Request),
 }
 
 pub(super) fn serve(daemon: Arc<Daemon>, socket: UnixStream) {
@@ -55,7 +56,7 @@ pub(super) fn serve(daemon: Arc<Daemon>, socket: UnixStream) {
         reading: Mutex::new(reading),
         followers: AtomicUsize::new(0),
         writer: Mutex::new(socket),
-        unanswered: Unanswered::default(),
+        unanswered_requests: Unanswered::default(),
     });
     connection.add_thread();
 }
@@ -85,13 +86,13 @@ impl Connection {
                     break work;
                 }
             };
-            self.unanswered.begin();
+            self.unanswered_requests.begin();
             if self.followers.load(Ordering::SeqCst) == 0 {
                 self.add_thread();
             }
             drop(reading);
             self.answer(work);
-            self.unanswered.end();
+            self.unanswered_requests.end();
         }
     }
 
@@ -102,15 +103,16 @@ impl Connection {
             Op::Hello => self.reply(&request, self.hello(reading, &request)),
             Op::Close => {
                 // The pins must outlive every request that takes one.
-                self.unanswered.wait();
+                self.unanswered_requests.wait();
                 self.reply(&request, self.close(reading, &request));
                 // Asked only after the answer is on its way.
                 self.daemon.request_trim();
             }
-            Op::Get | Op::Put => match reading.open_session(&request.op) {
+            Op::Get | Op::Put => match reading.require_open_session(&request.op) {
                 Ok(session) => return Some(Work::Entry(session, request)),
                 Err(error) => self.reply(&request, Err(error)),
             },
+            Op::Shutdown => return Some(Work::Shutdown(request)),
             _ => return Some(Work::Control(request)),
         }
         None
@@ -125,11 +127,12 @@ impl Connection {
             Work::Control(request) => {
                 let response = self.daemon.control(&request);
                 self.reply(&request, response);
+            }
+            Work::Shutdown(request) => {
+                self.reply(&request, Ok(Response::default()));
                 // Stopped only after the answer is on its way.
-                if request.op == Op::Shutdown {
-                    // The daemon is already stopping when nobody receives.
-                    let _ = self.daemon.stop.send(Stop::Requested);
-                }
+                // The daemon is already stopping when nobody receives.
+                let _ = self.daemon.stop.send(Stop::Requested);
             }
         }
     }
@@ -161,22 +164,22 @@ impl Connection {
             return Err("second hello on one connection".into());
         }
         let hello = request.hello.as_ref().ok_or("hello without content")?;
-        reading.session = Some(Arc::new(self.daemon.begin(hello.clone())?));
+        reading.session = Some(Arc::new(self.daemon.begin_session(hello.clone())?));
         let tmp_dir = files::path_text(&self.daemon.store.ram_tmp_dir())?;
         Ok(Response { tmp_dir, ..Default::default() })
     }
 
     fn close(&self, reading: &mut Reading, request: &Request) -> Result<Response, String> {
-        let session = reading.open_session(&request.op)?;
+        let session = reading.require_open_session(&request.op)?;
         self.daemon.add_report(request.report.as_ref());
         reading.closed = true;
-        self.daemon.end(&session);
+        self.daemon.end_session(&session);
         Ok(Response::default())
     }
 
     /// Ends the session of a client that went away without a close.
     fn finish(&self, reading: &mut Reading) {
-        self.unanswered.wait();
+        self.unanswered_requests.wait();
         reading.finished = true;
         if let Some(session) = reading.session.as_ref().filter(|_| !reading.closed) {
             let hello = &session.hello;
@@ -184,7 +187,7 @@ impl Connection {
                 "client dropped without close: pid {}, worktree {}, session {:?}",
                 hello.pid, hello.worktree, hello.session
             );
-            self.daemon.end(session);
+            self.daemon.end_session(session);
             self.daemon.request_trim();
         }
     }
@@ -205,7 +208,7 @@ impl Reading {
         Request::decode(&self.line).map_err(|error| eprintln!("read request: {error}")).ok()
     }
 
-    fn open_session(&self, op: &Op) -> Result<Arc<Session>, String> {
+    fn require_open_session(&self, op: &Op) -> Result<Arc<Session>, String> {
         match &self.session {
             Some(session) if !self.closed => Ok(session.clone()),
             _ => Err(format!("{} without an open session", op.name())),

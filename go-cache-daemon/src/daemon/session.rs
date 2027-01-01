@@ -3,7 +3,9 @@ use std::thread;
 use std::time::Instant;
 
 use super::Daemon;
+use super::stats::Activity;
 use crate::files;
+use crate::metrics::Histogram;
 use crate::store::{ActionId, Lease, OutputId};
 use crate::timestamp::rfc3339_nano;
 use crate::wire::{Hello, Op, Request, Response};
@@ -14,8 +16,10 @@ pub(super) struct Session {
     pub lease: Lease,
 }
 
+type ActivityHistogram = fn(&mut Activity) -> &mut Histogram;
+
 impl Daemon {
-    pub fn begin(&self, hello: Hello) -> Result<Session, String> {
+    pub fn begin_session(&self, hello: Hello) -> Result<Session, String> {
         let mut sessions = self.sessions.lock().unwrap();
         if sessions.stopping {
             return Err("the daemon is stopping".into());
@@ -29,7 +33,7 @@ impl Daemon {
     }
 
     /// Releases the pins and removes what the client left half written.
-    pub fn end(&self, session: &Session) {
+    pub fn end_session(&self, session: &Session) {
         self.store.release(&session.lease);
         self.remove_left_behind(session.hello.pid);
         let mut sessions = self.sessions.lock().unwrap();
@@ -64,13 +68,14 @@ impl Daemon {
             thread::sleep(self.inject_delay);
         }
         let action = ActionId::from_bytes(&request.action_id)?;
-        let response =
-            if request.op == Op::Get { self.get(session, action) } else { self.put(session, action, request) };
+        let (response, histogram): (Result<Response, String>, ActivityHistogram) = if request.op == Op::Get {
+            (self.get(session, action), |activity| &mut activity.service_get)
+        } else {
+            (self.put(session, action, request), |activity| &mut activity.service_put)
+        };
         self.record_store_events();
         let mut sessions = self.sessions.lock().unwrap();
-        let histogram =
-            if request.op == Op::Get { &mut sessions.activity.service_get } else { &mut sessions.activity.service_put };
-        histogram.observe(start.elapsed());
+        histogram(&mut sessions.activity).observe(start.elapsed());
         response
     }
 

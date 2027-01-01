@@ -366,9 +366,9 @@ fn a_restart_keeps_the_ram_files_of_running_builds_until_they_end() {
         wait_for_event(&supervisor, &scratch, "supervisor", "daemon_restart");
         supervisor.wait_for_daemon();
 
-        let results: Vec<(bool, String)> =
+        let build_results: Vec<(bool, String)> =
             std::iter::once(first).chain(rest).map(|handle| handle.join().unwrap()).collect();
-        for (i, (ok, stderr)) in results.iter().enumerate() {
+        for (i, (ok, stderr)) in build_results.iter().enumerate() {
             assert!(*ok, "build {i} failed: {stderr}");
         }
 
@@ -412,9 +412,9 @@ fn a_missing_flag_exits_two_and_names_it() {
             let mut given = flags.clone();
             let (name, _) = given.remove(missing);
 
-            let result = exit_and_stderr(BINARY, &command_line(subcommand, &given));
+            let refusal = exit_and_stderr(BINARY, &command_line(subcommand, &given));
 
-            assert_eq!(result, (2, format!("go-cache-daemon: --{name} is required\n")));
+            assert_eq!(refusal, (2, format!("go-cache-daemon: --{name} is required\n")));
         }
     }
 }

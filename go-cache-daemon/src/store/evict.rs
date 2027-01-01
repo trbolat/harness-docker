@@ -3,7 +3,7 @@ use std::thread;
 use super::state::Locked;
 use super::{ActionId, OutputId, Store};
 use crate::files;
-use crate::policy::Use;
+use crate::policy::AdmissionInput;
 use crate::timestamp::now_unix_nanos;
 
 impl Store {
@@ -80,13 +80,13 @@ impl Locked<'_> {
 
     fn admits(&self, action: ActionId) -> bool {
         let entry = &self.entries[&action];
-        let used = Use {
+        let input = AdmissionInput {
             age_nanos: now_unix_nanos() - entry.put_time,
             hits: entry.hits,
             worktrees: entry.worktrees.len() as i64,
             size: self.outputs[&entry.output].size,
         };
-        !entry.demoted && self.store.admission.admits(&used)
+        !entry.demoted && self.store.admission.admits(&input)
     }
 
     pub(super) fn any_admitted(&self, id: OutputId) -> bool {
@@ -109,7 +109,7 @@ impl Locked<'_> {
     }
 
     /// Called for an entry leaving the cache: one the hint had demoted left
-    /// because of it, so a later get of it was a wrong drop.
+    /// because of it, so a later get of it counts as dropped by the hint.
     fn remember_hint_loss(&mut self, action: ActionId) {
         let entry = &self.entries[&action];
         if entry.demoted {

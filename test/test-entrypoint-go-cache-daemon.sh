@@ -105,7 +105,7 @@ run_hook() { # [VAR=value ...]
 }
 
 # Sources the hook with the daemon on and runs the command through the
-# entrypoint's go_cache_daemon_run, with the fake supervisor held open until
+# entrypoint's go_cache_daemon_run_command, with the fake supervisor held open until
 # it gets SIGTERM.
 run_lifecycle() { # command...
   : > "$GOSU_LOG"; : > "$DAEMON_LOG"; : > "$INSTALL_LOG"
@@ -113,7 +113,7 @@ run_lifecycle() { # command...
     GOSU_LOG="$GOSU_LOG" DAEMON_LOG="$DAEMON_LOG" INSTALL_LOG="$INSTALL_LOG" \
     FAKE_DAEMON="$FAKE_BIN/go-cache-daemon" FAKE_SUPERVISOR_HOLD=1 \
     "${daemon_settings[@]}" \
-    bash -euo pipefail -c '. "$1"; shift; go_cache_daemon_run "$@"' _ "$HELPER" "$@"
+    bash -euo pipefail -c '. "$1"; shift; go_cache_daemon_run_command "$@"' _ "$HELPER" "$@"
 }
 
 echo
@@ -222,7 +222,7 @@ if env "${unset_args[@]}" PATH="$FAKE_BIN:$PATH" HOST_USER=tester \
     python3 - "$HELPER" > "$TMP_ROOT/lifecycle.out" 2>&1 <<'PY'
 import os, signal, subprocess, sys, time
 helper = sys.argv[1]
-script = '. "$1"; shift; go_cache_daemon_run "$@"'
+script = '. "$1"; shift; go_cache_daemon_run_command "$@"'
 proc = subprocess.Popen(
     ["bash", "-euo", "pipefail", "-c", script, "_", helper, "sleep", "1000"],
     start_new_session=True,
@@ -254,7 +254,7 @@ fi
 # final exec.
 trim_no="$(grep -Fn '. /usr/local/lib/harness-docker/go-cache-entrypoint.sh' "$ROOT/scripts/entrypoint.sh" | head -n 1 | cut -d: -f1 || true)"
 daemon_no="$(grep -Fn '. /usr/local/lib/harness-docker/go-cache-daemon-entrypoint.sh' "$ROOT/scripts/entrypoint.sh" | head -n 1 | cut -d: -f1 || true)"
-run_no="$(grep -Fn 'go_cache_daemon_run "$@"' "$ROOT/scripts/entrypoint.sh" | head -n 1 | cut -d: -f1 || true)"
+run_no="$(grep -Fn 'go_cache_daemon_run_command "$@"' "$ROOT/scripts/entrypoint.sh" | head -n 1 | cut -d: -f1 || true)"
 exec_no="$(grep -n '^exec gosu' "$ROOT/scripts/entrypoint.sh" | head -n 1 | cut -d: -f1 || true)"
 if [[ -n "$trim_no" && -n "$daemon_no" && -n "$run_no" && -n "$exec_no" ]] \
    && (( trim_no < daemon_no && daemon_no < run_no && run_no < exec_no )) \

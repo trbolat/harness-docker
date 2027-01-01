@@ -43,7 +43,7 @@ const LOST: &str = "daemon connection lost";
 /// call gets that failure.
 ///
 /// A call takes what to do with its reply instead of waiting for it, so a
-/// request of the go command needs no thread of its own. With a limit, a daemon
+/// request of the go command needs no thread of its own. With a timeout, a daemon
 /// that misses it is given up on. The socket stays open even then, so the
 /// daemon keeps the files it already handed to this connection until the
 /// process ends.
@@ -54,7 +54,7 @@ pub struct Conn {
 struct Shared {
     writer: Mutex<Option<UnixStream>>,
     calls: Mutex<Calls>,
-    limit: Option<Duration>,
+    rpc_timeout: Option<Duration>,
     closed: Mutex<bool>,
     ended: Condvar,
 }
@@ -73,17 +73,17 @@ struct Pending {
 }
 
 impl Conn {
-    pub fn dial(socket: &Path, limit: Option<Duration>) -> io::Result<Conn> {
+    pub fn dial(socket: &Path, rpc_timeout: Option<Duration>) -> io::Result<Conn> {
         let writer = UnixStream::connect(socket)?;
         // Releases a write the daemon is not reading.
-        writer.set_write_timeout(limit)?;
+        writer.set_write_timeout(rpc_timeout)?;
         let reader = writer.try_clone()?;
-        let shared = Shared::new(Some(writer), Calls::default(), limit);
+        let shared = Shared::new(Some(writer), Calls::default(), rpc_timeout);
         let responses = shared.clone();
         thread::Builder::new().spawn(move || responses.read_responses(reader))?;
-        if let Some(limit) = limit {
+        if let Some(rpc_timeout) = rpc_timeout {
             let watched = shared.clone();
-            thread::Builder::new().spawn(move || watched.watch_deadlines(limit))?;
+            thread::Builder::new().spawn(move || watched.watch_deadlines(rpc_timeout))?;
         }
         Ok(Conn { shared })
     }
@@ -94,7 +94,7 @@ impl Conn {
         Conn { shared: Shared::new(None, calls, None) }
     }
 
-    /// `done` runs on whichever thread learns the outcome.
+    /// `done` runs on whichever thread learns the reply.
     pub fn call(&self, mut request: Request, done: impl FnOnce(Reply) + Send + 'static) {
         let shared = &self.shared;
         {
@@ -105,7 +105,7 @@ impl Conn {
             }
             calls.last_id += 1;
             request.id = calls.last_id;
-            let deadline = shared.limit.map(|limit| Instant::now() + limit);
+            let deadline = shared.rpc_timeout.map(|rpc_timeout| Instant::now() + rpc_timeout);
             calls.pending.insert(request.id, Pending { deadline, done: Box::new(done) });
         }
         let line = request.encode();
@@ -146,11 +146,11 @@ impl Conn {
 }
 
 impl Shared {
-    fn new(writer: Option<UnixStream>, calls: Calls, limit: Option<Duration>) -> Arc<Shared> {
+    fn new(writer: Option<UnixStream>, calls: Calls, rpc_timeout: Option<Duration>) -> Arc<Shared> {
         Arc::new(Shared {
             writer: Mutex::new(writer),
             calls: Mutex::new(calls),
-            limit,
+            rpc_timeout,
             closed: Mutex::new(false),
             ended: Condvar::new(),
         })
@@ -201,9 +201,9 @@ impl Shared {
     }
 
     /// Sleeps to the oldest pending deadline. With nothing pending it sleeps
-    /// one limit, which no later call's deadline can precede, so a call never
+    /// one timeout, which no later call's deadline can precede, so a call never
     /// has to wake it.
-    fn watch_deadlines(&self, limit: Duration) {
+    fn watch_deadlines(&self, rpc_timeout: Duration) {
         loop {
             let now = Instant::now();
             let next = {
@@ -215,11 +215,11 @@ impl Shared {
             };
             match next {
                 Some(deadline) if deadline <= now => {
-                    let limit = crate::duration::format(limit.as_nanos() as i64);
-                    return self.fail(CallError::TimedOut(format!("{LOST}: no reply within {limit}")));
+                    let rpc_timeout = crate::duration::format(rpc_timeout.as_nanos() as i64);
+                    return self.fail(CallError::TimedOut(format!("{LOST}: no reply within {rpc_timeout}")));
                 }
                 Some(deadline) => thread::sleep(deadline - now),
-                None => thread::sleep(limit),
+                None => thread::sleep(rpc_timeout),
             }
         }
     }

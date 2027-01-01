@@ -17,14 +17,14 @@ pub(super) struct Spool {
     file: Option<(File, PathBuf)>,
     /// None when the body belongs to the fallback directory.
     tmp_dir: Option<PathBuf>,
-    written: u64,
+    written_bytes: u64,
     failure: Option<io::Error>,
-    notice: Arc<FallbackNotice>,
+    fallback_notice: Arc<FallbackNotice>,
 }
 
 impl Spool {
-    pub fn new(fallback_dir: PathBuf, tmp_dir: Option<PathBuf>, notice: Arc<FallbackNotice>) -> Spool {
-        Spool { fallback_dir, file: None, tmp_dir, written: 0, failure: None, notice }
+    pub fn new(fallback_dir: PathBuf, tmp_dir: Option<PathBuf>, fallback_notice: Arc<FallbackNotice>) -> Spool {
+        Spool { fallback_dir, file: None, tmp_dir, written_bytes: 0, failure: None, fallback_notice }
     }
 
     pub fn error(&self) -> Option<String> {
@@ -73,7 +73,7 @@ impl Spool {
                     return Ok(());
                 }
                 Err(error) => {
-                    self.notice.tell_ram_dir_full(&Op::Put, &error);
+                    self.fallback_notice.warn_and_record_ram_dir_full(&Op::Put, &error);
                     self.tmp_dir = None;
                 }
             }
@@ -92,7 +92,7 @@ impl Spool {
         // The daemon may have moved the file, so it is read through the open
         // handle.
         if let Some((file, _)) = &mut self.file {
-            let copy = file.rewind().and_then(|()| io::copy(&mut file.take(self.written), &mut copied));
+            let copy = file.rewind().and_then(|()| io::copy(&mut file.take(self.written_bytes), &mut copied));
             if let Err(error) = copy {
                 files::remove(&path);
                 return Err(error);
@@ -113,12 +113,12 @@ impl Spool {
             match file.write(data) {
                 Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
                 Ok(n) => {
-                    self.written += n as u64;
+                    self.written_bytes += n as u64;
                     data = &data[n..];
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) if !self.in_fallback() => {
-                    self.notice.tell_ram_dir_full(&Op::Put, &error);
+                    self.fallback_notice.warn_and_record_ram_dir_full(&Op::Put, &error);
                     self.move_to_fallback()?;
                 }
                 Err(error) => return Err(error),

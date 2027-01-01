@@ -300,10 +300,10 @@ fn forget_worktree_acts_only_on_entries_no_live_worktree_used() {
         store.release(&dead);
         store.release(&live);
 
-        let result = store.forget_worktree("/dead");
+        let hint_result = store.forget_worktree("/dead");
 
         let (dropped, demoted) = if hint_mode == HintMode::Drop { (1, 0) } else { (0, 1) };
-        assert_eq!(result, HintResult { dropped, demoted, bytes: 30, kept_shared: 1 });
+        assert_eq!(hint_result, HintResult { dropped, demoted, bytes: 30, kept_shared: 1 });
         // Room for one more body: lru would evict live-only, the hint makes
         // dead-only go first.
         put_released(&store, "new", &body("n", 30));
@@ -314,7 +314,7 @@ fn forget_worktree_acts_only_on_entries_no_live_worktree_used() {
         }
         assert!(get(&store, "dead-only").is_none());
         let counters = store.snapshot().counters;
-        assert_eq!((counters.wrong_drop_gets, counters.wrong_drop_bytes), (1, 30));
+        assert_eq!((counters.dropped_by_hint_gets, counters.dropped_by_hint_bytes), (1, 30));
     }
 }
 
@@ -396,9 +396,9 @@ fn worktrees_survive_a_restart() {
     drop(first);
 
     let second = open(&scratch, DEFAULTS);
-    let result = second.forget_worktree("/dead");
+    let hint_result = second.forget_worktree("/dead");
 
-    assert_eq!(result, HintResult { dropped: 1, demoted: 0, bytes: 60, kept_shared: 1 });
+    assert_eq!(hint_result, HintResult { dropped: 1, demoted: 0, bytes: 60, kept_shared: 1 });
     assert!(get(&second, "dead-only").is_none());
 }
 

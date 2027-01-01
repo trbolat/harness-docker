@@ -31,8 +31,7 @@ fn window(since: &str, until: &str, now: i64) -> Result<Window, String> {
         Ok(_) => return Err(format!("--since {since}: want a positive duration")),
         Err(_) => timestamp::parse_rfc3339(since).map_err(|e| format!("--since: {e}, or a duration like 24h"))?,
     };
-    if since >= until {
-        return Err("--since is not before --until".into());
-    }
-    Ok(Window { since, until })
+    let window = Window { since, until };
+    window.validate()?;
+    Ok(window)
 }

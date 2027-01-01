@@ -211,6 +211,28 @@ toolchain_resolve_one() {
   TOOLCHAIN_RESULT="$version"
 }
 
+toolchain_resolve_go_cache_daemon() {
+  # The Go build cache daemon has no host version to resolve and no pin, so
+  # like the observability toolchain its mode is only validated. An invalid
+  # value stops the build but only draws a note outside one. The daemon is
+  # built from source inside the image, so yes needs both language toolchains
+  # in the build: Rust to compile it and Go for the builds it serves.
+  GO_CACHE_DAEMON_VERSION=""
+  GO_CACHE_DAEMON_NOTE=""
+  case "$GO_CACHE_DAEMON" in
+    yes)
+      GO_CACHE_DAEMON_VERSION=daemon
+      if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then
+        [[ -n "$GO_VERSION" && -n "$RUST_VERSION" ]] \
+          || die 'GO_CACHE_DAEMON=yes needs the Rust and Go toolchains on'
+      fi ;;
+    no) ;;
+    *)
+      if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then die "GO_CACHE_DAEMON must be yes or no (got '$GO_CACHE_DAEMON')"; fi
+      GO_CACHE_DAEMON_NOTE="invalid mode" ;;
+  esac
+}
+
 # Validate and resolve both toolchains, the browser, security audit and
 # observability toolchains, the Go build cache daemon switch and the Slack CLI
 # and mise tools; exports
@@ -324,25 +346,7 @@ resolve_toolchains() {
       if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then die "OBSERVABILITY_TOOLCHAIN must be yes or no (got '$OBSERVABILITY_TOOLCHAIN')"; fi
       OBSERVABILITY_NOTE="invalid mode" ;;
   esac
-  # The Go build cache daemon has no host version to resolve and no pin, so
-  # like the observability toolchain its mode is only validated. An invalid
-  # value stops the build but only draws a note outside one. The daemon is
-  # built from source inside the image, so yes needs both language toolchains
-  # in the build: Rust to compile it and Go for the builds it serves.
-  GO_CACHE_DAEMON_VERSION=""
-  GO_CACHE_DAEMON_NOTE=""
-  case "$GO_CACHE_DAEMON" in
-    yes)
-      GO_CACHE_DAEMON_VERSION=daemon
-      if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then
-        [[ -n "$GO_VERSION" && -n "$RUST_VERSION" ]] \
-          || die 'GO_CACHE_DAEMON=yes needs the Rust and Go toolchains on'
-      fi ;;
-    no) ;;
-    *)
-      if [[ "${TOOLCHAIN_BUILD:-false}" == true ]]; then die "GO_CACHE_DAEMON must be yes or no (got '$GO_CACHE_DAEMON')"; fi
-      GO_CACHE_DAEMON_NOTE="invalid mode" ;;
-  esac
+  toolchain_resolve_go_cache_daemon
   # The Slack CLI tool resolves like the language toolchains, but there is no
   # host version to mirror: the image installs a pinned upstream release, so
   # the resolved version is only that pin (on) or empty (off). auto reads the
@@ -426,6 +430,44 @@ print_toolchain_summary() {
   [[ -z "$slackcli_mount" ]] || printf '          %s\n' "$slackcli_mount"
 }
 
+toolchain_compose_go_cache_daemon_env() {
+  local quote daemon_socket daemon_fallback daemon_rpc_timeout daemon_log_dir entry value
+  quote="'"
+  printf '%s' $'\n      GO_CACHE_DAEMON: \'yes\''
+  # The client gets these on its GOCACHEPROG command line and the rest of the
+  # container reads them from the environment, so both have to agree.
+  daemon_socket=/tmp/go-cache-daemon/daemon.sock
+  daemon_fallback=/tmp/go-cache-daemon/fallback
+  daemon_rpc_timeout="${GO_CACHE_DAEMON_RPC_TIMEOUT:-10s}"
+  daemon_log_dir="${GO_CACHE_DAEMON_LOG_DIR:-$HOST_HOME/.cache/go-cache-daemon/log}"
+  for entry in \
+    "GO_CACHE_DAEMON_SOCKET=$daemon_socket" \
+    "GO_CACHE_DAEMON_RAM_DIR=/tmp/go-cache-daemon/ram" \
+    "GO_CACHE_DAEMON_RAM_SOFT_MAX=${GO_CACHE_DAEMON_RAM_SOFT_MAX:-4GB}" \
+    "GO_CACHE_DAEMON_RAM_HARD_MAX=${GO_CACHE_DAEMON_RAM_HARD_MAX:-6GB}" \
+    "GO_CACHE_DAEMON_DISK_DIR=$HOST_HOME/.cache/go-cache-daemon/disk" \
+    "GO_CACHE_DAEMON_DISK_MAX=${GO_CACHE_DAEMON_DISK_MAX:-20GB}" \
+    "GO_CACHE_DAEMON_ADMIT=${GO_CACHE_DAEMON_ADMIT:-size_lt:1MB}" \
+    "GO_CACHE_DAEMON_HINT_MODE=${GO_CACHE_DAEMON_HINT_MODE:-drop}" \
+    "GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT=${GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT:-true}" \
+    "GO_CACHE_DAEMON_WATCH_WORKTREES=${GO_CACHE_DAEMON_WATCH_WORKTREES:-10s}" \
+    "GO_CACHE_DAEMON_IDLE_SHRINK=${GO_CACHE_DAEMON_IDLE_SHRINK:-30m}" \
+    "GO_CACHE_DAEMON_STATS_INTERVAL=${GO_CACHE_DAEMON_STATS_INTERVAL:-60s}" \
+    "GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN=${GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN:-true}" \
+    "GO_CACHE_DAEMON_LOG_DIR=$daemon_log_dir" \
+    "GO_CACHE_DAEMON_FALLBACK_DIR=$daemon_fallback" \
+    "GO_CACHE_DAEMON_RPC_TIMEOUT=$daemon_rpc_timeout" \
+    "GOCACHEPROG=/usr/local/bin/go-cache-daemon client --socket $daemon_socket --fallback-dir $daemon_fallback --rpc-timeout $daemon_rpc_timeout --log-dir $daemon_log_dir"
+  do
+    value="${entry#*=}"
+    printf '%s' $'\n      '"${entry%%=*}"': '"'${value//$quote/$quote$quote}'"
+  done
+  # TINI_KILL_PROCESS_GROUP is set because compose's init forwards docker stop's
+  # SIGTERM only to the exec'd CMD; without it the background supervisor would
+  # be SIGKILLed before it can forward the signal and flush the cache.
+  printf '%s' $'\n      TINI_KILL_PROCESS_GROUP: \'1\''
+}
+
 # Compose override for the toolchain caches and the browser driver variables.
 # Resolved toolchains create and mount their host caches; an uncreatable
 # directory is skipped with a warning. With the browser toolchain on, the
@@ -438,8 +480,8 @@ print_toolchain_summary() {
 # The cargo registry/git, Go package and sccache caches are mounted read-write
 # from the host (see docs/security.md, Known limitations).
 toolchain_compose_yaml() {
-  local volumes="" env="" cargo_home dir quote sccache_dir sccache_size sccache_ok mirror_cargo slackcli_dir
-  local daemon_socket daemon_fallback daemon_rpc_timeout daemon_log_dir entry value stop_grace=""
+  local volumes="" env="" cargo_home dir sccache_dir sccache_size sccache_ok mirror_cargo slackcli_dir
+  local stop_grace=""
   # The browser driver variables come from here rather than the image so the
   # image never carries them set-but-empty with the toolchain off: an empty
   # PUPPETEER_EXECUTABLE_PATH would still override a project's .puppeteerrc.
@@ -583,44 +625,11 @@ toolchain_compose_yaml() {
   # The Go build cache daemon is opt-in: only with GO_CACHE_DAEMON=yes does the
   # override add the daemon environment, its fixed paths and GOCACHEPROG, so a
   # container with the flag off keeps Go's own disk cache in GOCACHE unchanged.
-  # TINI_KILL_PROCESS_GROUP is set because compose's init forwards docker stop's
-  # SIGTERM only to the exec'd CMD; without it the background supervisor would
-  # be SIGKILLed before it can forward the signal and flush the cache. The
-  # controller does not validate the values' syntax: the binary does at
+  # The controller does not validate the values' syntax: the binary does at
   # container start. See docs/setup.md and docs/go-cache-daemon-spec.md.
   if [[ "${GO_CACHE_DAEMON:-no}" == yes ]]; then
-    quote="'"
     [[ -n "$env" ]] || env=$'\n    environment:'
-    env+=$'\n      GO_CACHE_DAEMON: \'yes\''
-    # The client gets these on its GOCACHEPROG command line and the rest of the
-    # container reads them from the environment, so both have to agree.
-    daemon_socket=/tmp/go-cache-daemon/daemon.sock
-    daemon_fallback=/tmp/go-cache-daemon/fallback
-    daemon_rpc_timeout="${GO_CACHE_DAEMON_RPC_TIMEOUT:-10s}"
-    daemon_log_dir="${GO_CACHE_DAEMON_LOG_DIR:-$HOST_HOME/.cache/go-cache-daemon/log}"
-    for entry in \
-      "GO_CACHE_DAEMON_SOCKET=$daemon_socket" \
-      "GO_CACHE_DAEMON_RAM_DIR=/tmp/go-cache-daemon/ram" \
-      "GO_CACHE_DAEMON_RAM_SOFT_MAX=${GO_CACHE_DAEMON_RAM_SOFT_MAX:-4GB}" \
-      "GO_CACHE_DAEMON_RAM_HARD_MAX=${GO_CACHE_DAEMON_RAM_HARD_MAX:-6GB}" \
-      "GO_CACHE_DAEMON_DISK_DIR=$HOST_HOME/.cache/go-cache-daemon/disk" \
-      "GO_CACHE_DAEMON_DISK_MAX=${GO_CACHE_DAEMON_DISK_MAX:-20GB}" \
-      "GO_CACHE_DAEMON_ADMIT=${GO_CACHE_DAEMON_ADMIT:-size_lt:1MB}" \
-      "GO_CACHE_DAEMON_HINT_MODE=${GO_CACHE_DAEMON_HINT_MODE:-drop}" \
-      "GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT=${GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT:-true}" \
-      "GO_CACHE_DAEMON_WATCH_WORKTREES=${GO_CACHE_DAEMON_WATCH_WORKTREES:-10s}" \
-      "GO_CACHE_DAEMON_IDLE_SHRINK=${GO_CACHE_DAEMON_IDLE_SHRINK:-30m}" \
-      "GO_CACHE_DAEMON_STATS_INTERVAL=${GO_CACHE_DAEMON_STATS_INTERVAL:-60s}" \
-      "GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN=${GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN:-true}" \
-      "GO_CACHE_DAEMON_LOG_DIR=$daemon_log_dir" \
-      "GO_CACHE_DAEMON_FALLBACK_DIR=$daemon_fallback" \
-      "GO_CACHE_DAEMON_RPC_TIMEOUT=$daemon_rpc_timeout" \
-      "GOCACHEPROG=/usr/local/bin/go-cache-daemon client --socket $daemon_socket --fallback-dir $daemon_fallback --rpc-timeout $daemon_rpc_timeout --log-dir $daemon_log_dir"
-    do
-      value="${entry#*=}"
-      env+=$'\n      '"${entry%%=*}"': '"'${value//$quote/$quote$quote}'"
-    done
-    env+=$'\n      TINI_KILL_PROCESS_GROUP: \'1\''
+    env+="$(toolchain_compose_go_cache_daemon_env)"
     # The daemon may wait up to its 10 s client grace before flushing, so the
     # default docker stop timeout would kill it mid-flush.
     stop_grace=$'\n    stop_grace_period: 30s'

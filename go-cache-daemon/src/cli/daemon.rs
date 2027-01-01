@@ -47,7 +47,7 @@ pub(super) fn config_from(args: &[String]) -> Result<Config, Failure> {
     let store = store_config(&mut flags, &mut errors);
     let watch_worktrees =
         collect_error(duration_or_none("watch-worktrees", flags.text("watch-worktrees")), &mut errors);
-    let log_dir = collect_error(absolute(&mut flags, "log-dir"), &mut errors);
+    let log_dir = collect_error(make_path_flag_absolute(&mut flags, "log-dir"), &mut errors);
     let (Some(store), Some(watch_worktrees), Some(log_dir), true) =
         (store, watch_worktrees, log_dir, errors.is_empty())
     else {
@@ -75,8 +75,8 @@ fn store_config(flags: &mut FlagSet, errors: &mut Vec<String>) -> Option<store::
     let disk_max = collect_error(bytesize::parse(flags.text("disk-max")), errors);
     let admission = collect_error(Admission::parse(flags.text("admit")), errors);
     let hint_mode = collect_error(HintMode::parse(flags.text("hint-mode")), errors);
-    let ram_dir = collect_error(absolute(flags, "ram-dir"), errors);
-    let disk_dir = collect_error(absolute(flags, "disk-dir"), errors);
+    let ram_dir = collect_error(make_path_flag_absolute(flags, "ram-dir"), errors);
+    let disk_dir = collect_error(make_path_flag_absolute(flags, "disk-dir"), errors);
     Some(store::Config {
         ram_dir: ram_dir?,
         disk_dir: disk_dir?,
@@ -110,7 +110,7 @@ fn collect_error<T>(parsed: Result<T, String>, errors: &mut Vec<String>) -> Opti
     parsed.map_err(|error| errors.push(error)).ok()
 }
 
-fn absolute(flags: &mut FlagSet, name: &str) -> Result<std::path::PathBuf, String> {
+fn make_path_flag_absolute(flags: &mut FlagSet, name: &str) -> Result<std::path::PathBuf, String> {
     let path = crate::os::absolute(flags.text(name)).map_err(|e| format!("{name}: {e}"))?;
     flags.replace(name, crate::files::path_text(&path)?);
     Ok(path)

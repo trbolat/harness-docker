@@ -18,6 +18,13 @@ pub struct Window {
 }
 
 impl Window {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.since >= self.until {
+            return Err("--since is not before --until".into());
+        }
+        Ok(())
+    }
+
     fn contains(&self, unix_nanos: i64) -> bool {
         (self.since..self.until).contains(&unix_nanos)
     }

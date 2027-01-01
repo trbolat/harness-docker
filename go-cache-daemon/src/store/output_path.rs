@@ -9,7 +9,7 @@ impl Locked<'_> {
     /// A path the go command can open: the RAM file or the disk file, which
     /// `promote` copies into RAM first. The output must be pinned. It may
     /// release the mutex.
-    pub(super) fn plain_file(&mut self, id: OutputId, promote: bool) -> io::Result<PathBuf> {
+    pub(super) fn readable_output_path(&mut self, id: OutputId, promote: bool) -> io::Result<PathBuf> {
         let store = self.store;
         while self.output(id).promoting {
             self.wait(&store.promotion_done);

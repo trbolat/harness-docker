@@ -18,7 +18,7 @@ impl FallbackNotice {
         FallbackNotice { log_dir, warned: AtomicBool::new(false), recorded: AtomicBool::new(false) }
     }
 
-    pub fn tell(&self, op: &Op, cause: &CallError) {
+    pub fn warn_and_record_failure(&self, op: &Op, cause: &CallError) {
         self.warn(&cause.to_string());
         let reason = match cause {
             CallError::Unreachable(_) => "daemon_gone",
@@ -29,7 +29,7 @@ impl FallbackNotice {
         self.record(op, reason);
     }
 
-    pub fn tell_ram_dir_full(&self, op: &Op, error: &io::Error) {
+    pub fn warn_and_record_ram_dir_full(&self, op: &Op, error: &io::Error) {
         self.warn(&format!("writing to the fallback directory instead: {error}"));
         self.record(op, "ram_dir_full");
     }

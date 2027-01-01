@@ -1,5 +1,5 @@
 /// What admission knows about an entry.
-pub struct Use {
+pub struct AdmissionInput {
     pub age_nanos: i64,
     pub hits: i64,
     /// The distinct worktrees that got or put the entry.
@@ -56,16 +56,16 @@ impl Admission {
         }
     }
 
-    pub fn admits(&self, used: &Use) -> bool {
+    pub fn admits(&self, input: &AdmissionInput) -> bool {
         match self {
             Admission::All => true,
             Admission::Never => false,
-            Admission::Age(min) => used.age_nanos >= *min,
-            Admission::Hits(min) => used.hits >= *min,
-            Admission::Shared(min) => used.worktrees >= *min,
-            Admission::SizeBelow(limit) => used.size < *limit,
-            Admission::AllOf(admissions) => admissions.iter().all(|admission| admission.admits(used)),
-            Admission::Any(admissions) => admissions.iter().any(|admission| admission.admits(used)),
+            Admission::Age(min) => input.age_nanos >= *min,
+            Admission::Hits(min) => input.hits >= *min,
+            Admission::Shared(min) => input.worktrees >= *min,
+            Admission::SizeBelow(limit) => input.size < *limit,
+            Admission::AllOf(admissions) => admissions.iter().all(|admission| admission.admits(input)),
+            Admission::Any(admissions) => admissions.iter().any(|admission| admission.admits(input)),
         }
     }
 }

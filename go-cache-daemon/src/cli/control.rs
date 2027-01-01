@@ -15,8 +15,8 @@ fn dial(name: &'static str, args: &[String]) -> Result<(Conn, FlagSet), Failure>
 
 fn print_result(conn: &Conn, request: Request) -> Result<(), Failure> {
     let mut line = String::new();
-    if let Some(result) = conn.ask(request)?.result {
-        result.write(&mut line);
+    if let Some(answer) = conn.ask(request)?.result {
+        answer.write(&mut line);
     }
     writeln!(std::io::stdout(), "{line}").map_err(|e| Failure::Failed(e.to_string()))
 }

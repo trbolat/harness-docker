@@ -263,7 +263,7 @@ chown "$HOST_USER:$HOST_USER" "$HOST_HOME/.config"
 # ── Run CMD; with the daemon on, wait for its shutdown flush ────
 if [[ "${GO_CACHE_DAEMON:-}" == yes ]]; then
   go_cache_daemon_status=0
-  go_cache_daemon_run "$@" || go_cache_daemon_status=$?
+  go_cache_daemon_run_command "$@" || go_cache_daemon_status=$?
   exit "$go_cache_daemon_status"
 fi
 

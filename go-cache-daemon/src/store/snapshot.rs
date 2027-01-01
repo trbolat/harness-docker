@@ -41,9 +41,9 @@ counters!(
     hint_dropped,
     hint_demoted,
     hint_kept_shared,
-    wrong_drop_gets,
-    wrong_drop_bytes,
-    pinned_bytes_peak,
+    dropped_by_hint_gets,
+    dropped_by_hint_bytes,
+    pinned_peak_bytes,
 );
 
 #[derive(Debug)]

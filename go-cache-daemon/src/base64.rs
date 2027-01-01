@@ -54,13 +54,13 @@ pub fn decode(text: &str) -> Result<Vec<u8>, Invalid> {
 #[derive(Default)]
 pub struct Decoder {
     quad: [u8; 4],
-    held: usize,
+    quad_len: usize,
     padded: bool,
 }
 
 impl Decoder {
     pub fn feed(&mut self, mut input: &[u8], out: &mut Vec<u8>) -> Result<(), Invalid> {
-        while self.held != 0 && !input.is_empty() {
+        while self.quad_len != 0 && !input.is_empty() {
             self.push(input[0], out)?;
             input = &input[1..];
         }
@@ -89,19 +89,19 @@ impl Decoder {
     }
 
     pub fn finish(&self) -> Result<(), Invalid> {
-        if self.held == 0 { Ok(()) } else { Err(Invalid) }
+        if self.quad_len == 0 { Ok(()) } else { Err(Invalid) }
     }
 
     fn push(&mut self, byte: u8, out: &mut Vec<u8>) -> Result<(), Invalid> {
         if self.padded || (byte != b'=' && VALUES[byte as usize] == INVALID) {
             return Err(Invalid);
         }
-        self.quad[self.held] = byte;
-        self.held += 1;
-        if self.held < 4 {
+        self.quad[self.quad_len] = byte;
+        self.quad_len += 1;
+        if self.quad_len < 4 {
             return Ok(());
         }
-        self.held = 0;
+        self.quad_len = 0;
         self.flush_quad(out)
     }
 

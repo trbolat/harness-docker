@@ -40,7 +40,7 @@ fi
 # for the supervisor, so the daemon's shutdown flush finishes, and returns the
 # command's status. The trap has a handler instead of ignoring TERM, whose
 # ignore the children would inherit.
-go_cache_daemon_run() {
+go_cache_daemon_run_command() {
   local command_pid status=0
   go_cache_daemon_stopping=0
   trap 'go_cache_daemon_stopping=1' TERM INT

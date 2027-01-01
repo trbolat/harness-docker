@@ -48,9 +48,13 @@ fn cpu_seconds() -> io::Result<f64> {
 /// The number of a "name: value [unit]" line of a proc file.
 fn proc_field(path: &str, name: &str) -> io::Result<i64> {
     let text = std::fs::read_to_string(path)?;
-    let value = text.lines().find_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        (key == name).then(|| value.split_whitespace().next()?.parse().ok())?
-    });
-    value.ok_or_else(|| io::Error::other(format!("{path} has no {name}")))
+    let value = text
+        .lines()
+        .find_map(|line| {
+            let (key, values) = line.split_once(':')?;
+            (key == name).then(|| values.split_whitespace().next())
+        })
+        .flatten()
+        .ok_or_else(|| io::Error::other(format!("{path} has no {name}")))?;
+    value.parse().map_err(|e| io::Error::other(format!("{path} {name} {value:?}: {e}")))
 }

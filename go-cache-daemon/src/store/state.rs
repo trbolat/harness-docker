@@ -152,7 +152,7 @@ impl State {
 
     pub fn add_pinned(&mut self, delta: i64) {
         self.pinned_bytes += delta;
-        self.counters.pinned_bytes_peak = self.counters.pinned_bytes_peak.max(self.pinned_bytes);
+        self.counters.pinned_peak_bytes = self.counters.pinned_peak_bytes.max(self.pinned_bytes);
     }
 
     /// `disk_size` is None when the disk tier no longer holds the body.
@@ -191,9 +191,9 @@ impl<'a> Locked<'a> {
 
     pub fn unlocked<R>(&mut self, work: impl FnOnce() -> R) -> R {
         self.guard = None;
-        let result = work();
+        let returned = work();
         self.guard = Some(self.store.state.lock().unwrap());
-        result
+        returned
     }
 
     pub fn wait(&mut self, condition: &Condvar) {

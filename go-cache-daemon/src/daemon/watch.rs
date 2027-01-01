@@ -31,7 +31,7 @@ impl Daemon {
     /// begin between the check and the forgetting. The log line is written
     /// after the mutex is released so it cannot hold up a hello.
     fn forget_if_removed(&self, root: &str) {
-        let result = {
+        let hint_result = {
             let mut sessions = self.sessions.lock().unwrap();
             if sessions.roots.get(root).is_some_and(|&live| live > 0) {
                 return;
@@ -43,11 +43,11 @@ impl Daemon {
                 }
                 Err(_) => {}
             }
-            let result = self.store.forget_worktree(root);
+            let hint_result = self.store.forget_worktree(root);
             sessions.roots.remove(root);
             sessions.activity.watch_removed_worktrees += 1;
-            result
+            hint_result
         };
-        self.record_worktree_drop(root, &result);
+        self.record_worktree_drop(root, &hint_result);
     }
 }

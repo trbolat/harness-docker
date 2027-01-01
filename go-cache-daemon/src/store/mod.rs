@@ -7,7 +7,7 @@ mod get;
 mod hardcap;
 mod hint;
 mod lease;
-mod plainfile;
+mod output_path;
 mod put;
 mod queue;
 mod remove;

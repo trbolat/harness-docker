@@ -36,8 +36,7 @@ impl From<crate::wire::CallError> for Failure {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
-    let outcome = dispatch(args);
-    match outcome {
+    match dispatch(args) {
         Ok(()) | Err(Failure::Help) => ExitCode::SUCCESS,
         Err(Failure::Refused(message)) => {
             eprintln!("go-cache-daemon: {message}");
@@ -53,10 +52,10 @@ pub fn run(args: &[String]) -> ExitCode {
 fn dispatch(args: &[String]) -> Result<(), Failure> {
     let Some((name, args)) = args.split_first() else { return Err(Failure::Failed(USAGE.into())) };
     match name.as_str() {
-        "daemon" => daemon::run(args, caught(crate::os::catch_termination())?),
-        "supervise" => supervise::run(args, caught(crate::os::catch_termination_and_child_exit())?),
+        "daemon" => daemon::run(args, require_signals(crate::os::catch_termination())?),
+        "supervise" => supervise::run(args, require_signals(crate::os::catch_termination_and_child_exit())?),
         "client" => {
-            let _signals = caught(crate::os::catch_termination())?;
+            let _signals = require_signals(crate::os::catch_termination())?;
             client::run(args)
         }
         "report" => report::run(args),
@@ -67,6 +66,6 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
     }
 }
 
-fn caught(signals: std::io::Result<UnixStream>) -> Result<UnixStream, Failure> {
+fn require_signals(signals: std::io::Result<UnixStream>) -> Result<UnixStream, Failure> {
     signals.map_err(|e| Failure::Failed(format!("catch signals: {e}")))
 }

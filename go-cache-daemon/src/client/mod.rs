@@ -35,8 +35,8 @@ struct Client {
     daemon: Conn,
     /// Where the daemon wants bodies; None without a daemon.
     tmp_dir: Option<PathBuf>,
-    unanswered: Unanswered,
-    notice: Arc<FallbackNotice>,
+    unanswered_requests: Unanswered,
+    fallback_notice: Arc<FallbackNotice>,
     report: Mutex<ClientReport>,
 }
 
@@ -82,7 +82,7 @@ fn worktree_of(cwd: &Path) -> &Path {
 impl Client {
     /// Fails only on a broken setup; an unreachable daemon is not an error.
     fn connect(config: Config) -> Result<Client, String> {
-        let notice = Arc::new(FallbackNotice::new(config.log_dir.clone()));
+        let fallback_notice = Arc::new(FallbackNotice::new(config.log_dir.clone()));
         let cwd = os::working_dir().map_err(|e| format!("working directory: {e}"))?;
         let hello = Hello {
             pid: i64::from(std::process::id()),
@@ -104,11 +104,18 @@ impl Client {
         let (daemon, tmp_dir) = match greeted {
             Ok((daemon, tmp_dir)) => (daemon, Some(PathBuf::from(tmp_dir))),
             Err(cause) => {
-                notice.tell(&Op::Hello, &cause);
+                fallback_notice.warn_and_record_failure(&Op::Hello, &cause);
                 (Conn::unreachable(cause), None)
             }
         };
-        Ok(Client { config, daemon, tmp_dir, unanswered: Unanswered::default(), notice, report: Mutex::default() })
+        Ok(Client {
+            config,
+            daemon,
+            tmp_dir,
+            unanswered_requests: Unanswered::default(),
+            fallback_notice,
+            report: Mutex::default(),
+        })
     }
 
     /// Calls the daemon and measures the round trip of an answered request.
@@ -119,7 +126,7 @@ impl Client {
         self.daemon.call(request, move |reply| {
             match &reply {
                 Ok(_) => histogram(&mut client.report.lock().unwrap()).observe(start.elapsed()),
-                Err(cause) => client.notice.tell(&op, cause),
+                Err(cause) => client.fallback_notice.warn_and_record_failure(&op, cause),
             }
             done(reply);
         });
@@ -129,7 +136,7 @@ impl Client {
         if self.config.inject_get_err {
             return respond(protocol::Response { id, err: "injected get error".into(), ..Default::default() });
         }
-        self.unanswered.begin();
+        self.unanswered_requests.begin();
         let client = self.clone();
         let request = Request { op: Op::Get, action_id, ..Default::default() };
         self.call(
@@ -140,7 +147,7 @@ impl Client {
                     Ok(response) if !response.miss => hit(id, response),
                     _ => protocol::Response { id, miss: true, ..Default::default() },
                 });
-                client.unanswered.end();
+                client.unanswered_requests.end();
             },
         );
     }
@@ -150,14 +157,14 @@ impl Client {
     fn put(self: Arc<Self>, reader: &mut Reader<impl BufRead>, request: protocol::Request) -> Result<(), String> {
         let failure = self.daemon.failure();
         if let Some(cause) = &failure {
-            self.notice.tell(&Op::Put, cause);
+            self.fallback_notice.warn_and_record_failure(&Op::Put, cause);
         }
         let tmp_dir = self.tmp_dir.clone().filter(|_| failure.is_none());
-        let mut body = Spool::new(self.config.fallback_dir.clone(), tmp_dir, self.notice.clone());
+        let mut body = Spool::new(self.config.fallback_dir.clone(), tmp_dir, self.fallback_notice.clone());
         if request.body_size > 0 {
             reader.copy_body(&mut body, request.body_size)?;
         }
-        self.unanswered.begin();
+        self.unanswered_requests.begin();
         self.store(request, body);
         Ok(())
     }
@@ -205,11 +212,11 @@ impl Client {
             Ok(disk_path) => protocol::Response { id, disk_path, ..Default::default() },
             Err(err) => protocol::Response { id, err, ..Default::default() },
         });
-        self.unanswered.end();
+        self.unanswered_requests.end();
     }
 
     fn finish(&self) {
-        self.unanswered.wait();
+        self.unanswered_requests.wait();
         let mut report = self.report.lock().unwrap().clone();
         match os::own_cpu_seconds() {
             Ok(cpu_seconds) => report.cpu_seconds = cpu_seconds,
@@ -217,7 +224,7 @@ impl Client {
         }
         let close = Request { op: Op::Close, report: Some(report), ..Default::default() };
         if let Err(cause) = self.daemon.ask(close) {
-            self.notice.tell(&Op::Close, &cause);
+            self.fallback_notice.warn_and_record_failure(&Op::Close, &cause);
         }
     }
 }

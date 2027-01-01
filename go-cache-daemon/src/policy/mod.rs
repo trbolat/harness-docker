@@ -2,4 +2,4 @@
 
 mod admission;
 
-pub use admission::{Admission, Use};
+pub use admission::{Admission, AdmissionInput};

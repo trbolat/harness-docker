@@ -38,7 +38,7 @@ impl Locked<'_> {
         } else {
             self.counters.hits_disk += 1;
         }
-        let path = match self.plain_file(id, self.store.promote_on_disk_hit) {
+        let path = match self.readable_output_path(id, self.store.promote_on_disk_hit) {
             Ok(path) => path,
             Err(error) => {
                 // An unreadable disk file must not fail every later get as well.
@@ -86,8 +86,8 @@ impl Locked<'_> {
     fn count_miss(&mut self, action: ActionId) {
         self.counters.misses += 1;
         if let Some(&size) = self.dropped_by_hint.get(&action) {
-            self.counters.wrong_drop_gets += 1;
-            self.counters.wrong_drop_bytes += size;
+            self.counters.dropped_by_hint_gets += 1;
+            self.counters.dropped_by_hint_bytes += size;
         }
     }
 }

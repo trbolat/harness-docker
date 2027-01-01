@@ -34,11 +34,11 @@ impl Daemon {
         });
     }
 
-    pub fn record_worktree_drop(&self, root: &str, result: &HintResult) {
+    pub fn record_worktree_drop(&self, root: &str, hint_result: &HintResult) {
         self.events.record("worktree_drop", now_unix_nanos(), |object| {
             object.string("root", root);
-            object.int("entries", result.dropped + result.demoted);
-            object.int("bytes", result.bytes);
+            object.int("entries", hint_result.dropped + hint_result.demoted);
+            object.int("bytes", hint_result.bytes);
         });
     }
 

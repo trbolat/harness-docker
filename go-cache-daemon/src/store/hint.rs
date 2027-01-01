@@ -33,7 +33,7 @@ impl Store {
 
 impl Locked<'_> {
     fn forget_worktree(&mut self, root: &str) -> HintResult {
-        let mut result = HintResult::default();
+        let mut hint_result = HintResult::default();
         let mut affected: HashMap<OutputId, i64> = HashMap::new();
         let used_here: Vec<ActionId> =
             self.entries.iter().filter(|(_, e)| e.worktrees.contains(root)).map(|(action, _)| *action).collect();
@@ -41,7 +41,7 @@ impl Locked<'_> {
             let Some(entry) = self.entries.get_mut(&action) else { continue };
             entry.worktrees.remove(root);
             if !entry.worktrees.is_empty() {
-                result.kept_shared += 1;
+                hint_result.kept_shared += 1;
                 continue;
             }
             let id = entry.output;
@@ -49,12 +49,12 @@ impl Locked<'_> {
             affected.insert(id, size);
             match self.store.hint_mode {
                 HintMode::Drop => {
-                    result.dropped += 1;
+                    hint_result.dropped += 1;
                     self.dropped_by_hint.insert(action, size);
                     self.detach(action);
                 }
                 HintMode::Demote => {
-                    result.demoted += 1;
+                    hint_result.demoted += 1;
                     if let Some(entry) = self.entries.get_mut(&action) {
                         entry.demoted = true;
                     }
@@ -69,12 +69,12 @@ impl Locked<'_> {
         for (id, size) in affected {
             let alive = self.outputs.get(&id).is_some_and(|o| !o.entries.is_empty()) && !self.is_demoted(id);
             if !alive {
-                result.bytes += size;
+                hint_result.bytes += size;
             }
         }
-        self.counters.hint_dropped += result.dropped;
-        self.counters.hint_demoted += result.demoted;
-        self.counters.hint_kept_shared += result.kept_shared;
-        result
+        self.counters.hint_dropped += hint_result.dropped;
+        self.counters.hint_demoted += hint_result.demoted;
+        self.counters.hint_kept_shared += hint_result.kept_shared;
+        hint_result
     }
 }
