@@ -22,10 +22,9 @@ impl Locked<'_> {
     fn get(&mut self, lease: &Lease, action: ActionId) -> io::Result<Option<Hit>> {
         self.counters.gets += 1;
         let Some(entry) = self.entries.get_mut(&action) else {
-            self.count_miss(action);
+            self.counters.misses += 1;
             return Ok(None);
         };
-        entry.demoted = false;
         let (id, serial, put_time) = (entry.output, entry.serial, entry.put_time);
         self.join_worktree(action, &lease.worktree);
         let output = self.output(id);
@@ -79,14 +78,6 @@ impl Locked<'_> {
                 self.count_disk_write(written);
             }
             Err(error) => eprintln!("write the log of {worktree}: {error}"),
-        }
-    }
-
-    fn count_miss(&mut self, action: ActionId) {
-        self.counters.misses += 1;
-        if let Some(&size) = self.dropped_by_hint.get(&action) {
-            self.counters.dropped_by_hint_gets += 1;
-            self.counters.dropped_by_hint_bytes += size;
         }
     }
 }

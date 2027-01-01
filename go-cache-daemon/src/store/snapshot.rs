@@ -39,10 +39,7 @@ counters!(
     dropped_on_evict_bytes,
     evictions_disk,
     hint_dropped,
-    hint_demoted,
     hint_kept_shared,
-    dropped_by_hint_gets,
-    dropped_by_hint_bytes,
     pinned_peak_bytes,
 );
 

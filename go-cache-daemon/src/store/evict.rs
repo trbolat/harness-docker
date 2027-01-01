@@ -76,13 +76,12 @@ impl Locked<'_> {
         }
     }
 
-    pub(super) fn admits(&self, action: ActionId) -> bool {
-        let entry = &self.entries[&action];
-        !entry.demoted && self.store.admission.admits(self.outputs[&entry.output].size)
+    pub(super) fn admits(&self, id: OutputId) -> bool {
+        self.outputs.get(&id).is_some_and(|output| self.store.admission.admits(output.size))
     }
 
     pub(super) fn any_admitted(&self, id: OutputId) -> bool {
-        self.outputs.get(&id).is_some_and(|output| output.entries.iter().any(|&action| self.admits(action)))
+        self.outputs.get(&id).is_some_and(|output| !output.entries.is_empty()) && self.admits(id)
     }
 
     fn drop_evicted(&mut self, id: OutputId) {
@@ -96,23 +95,11 @@ impl Locked<'_> {
 
     fn drop_evicted_entry(&mut self, action: ActionId) {
         self.counters.dropped_on_evict += 1;
-        self.remember_hint_loss(action);
         self.detach(action);
     }
 
-    /// Called for an entry leaving the cache: one the hint had demoted left
-    /// because of it, so a later get of it counts as dropped by the hint.
-    fn remember_hint_loss(&mut self, action: ActionId) {
-        let entry = &self.entries[&action];
-        if entry.demoted {
-            let id = entry.output;
-            let size = self.output(id).size;
-            self.dropped_by_hint.insert(action, size);
-        }
-    }
-
-    /// Decides an unpinned disk body: one no admission policy accepts is
-    /// dropped, and one an admission policy accepts now gets its metadata.
+    /// Decides an unpinned disk body: one admission does not accept is dropped,
+    /// and one it accepts gets the metadata of its unrecorded actions.
     pub(super) fn settle_unpinned_disk_body(&mut self, id: OutputId) {
         if !self.outputs.get(&id).is_some_and(|output| output.on_disk) {
             return;
@@ -123,7 +110,7 @@ impl Locked<'_> {
         }
         for action in self.actions_of(id) {
             let unrecorded = self.entries.get(&action).is_some_and(|entry| !entry.recorded);
-            if unrecorded && self.admits(action) {
+            if unrecorded {
                 self.write_meta(action);
             }
         }
@@ -166,13 +153,7 @@ impl Locked<'_> {
         self.count_disk_write(written);
         self.set_on_disk(id, Some(written));
         let pinned = self.output(id).pins > 0;
-        // Decided again: a hint or a new action may have arrived during the
-        // copy.
         for action in self.actions_of(id) {
-            if !pinned && !self.admits(action) {
-                self.drop_evicted_entry(action);
-                continue;
-            }
             self.counters.admitted_to_disk += 1;
             self.write_meta(action);
         }
@@ -208,10 +189,9 @@ impl Locked<'_> {
         }
     }
 
-    /// Stores the entry of an empty body on disk once the admission policy
-    /// accepts it. Such a body takes no room in RAM, so no eviction would ever
-    /// ask; and without it the go command recompiles the package after a
-    /// restart.
+    /// Stores the entry of an empty body on disk once admission accepts it.
+    /// Such a body takes no room in RAM, so no eviction would ever ask; and
+    /// without it the go command recompiles the package after a restart.
     pub(super) fn admit_empty(&mut self, action: ActionId, serial: u64) {
         if !self.is_indexed(action, serial) {
             return;
@@ -219,7 +199,7 @@ impl Locked<'_> {
         let entry = &self.entries[&action];
         let id = entry.output;
         let output = &self.outputs[&id];
-        if output.size > 0 || entry.recorded || !self.admits(action) {
+        if output.size > 0 || entry.recorded || !self.admits(id) {
             return;
         }
         if !output.on_disk {
@@ -246,7 +226,6 @@ impl Locked<'_> {
                 continue;
             }
             for action in self.actions_of(id) {
-                self.remember_hint_loss(action);
                 self.detach(action);
             }
             self.release_if_unused(id);

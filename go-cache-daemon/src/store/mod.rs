@@ -29,7 +29,7 @@ pub use hardcap::{StoreEvent, StoreEventKind};
 pub use hint::HintResult;
 pub use lease::Lease;
 pub use snapshot::{Counters, Snapshot};
-pub use types::{ActionId, HintMode, OutputId};
+pub use types::{ActionId, OutputId};
 
 use crate::older_clients::OlderClients;
 use crate::policy::AdmissionLimit;
@@ -51,7 +51,6 @@ pub struct Config {
     pub ram_hard_max: i64,
     pub disk_max: i64,
     pub admission: AdmissionLimit,
-    pub hint_mode: HintMode,
     pub promote_on_disk_hit: bool,
     /// For tests only: makes every write-back slow.
     pub inject_write_back_delay: Duration,
@@ -80,7 +79,6 @@ pub struct Store {
     ram_hard_max: i64,
     disk_max: i64,
     admission: AdmissionLimit,
-    hint_mode: HintMode,
     promote_on_disk_hit: bool,
     inject_write_back_delay: Duration,
     older_clients: OlderClients,
@@ -102,7 +100,6 @@ impl Store {
             ram_hard_max: config.ram_hard_max,
             disk_max: config.disk_max,
             admission: config.admission,
-            hint_mode: config.hint_mode,
             promote_on_disk_hit: config.promote_on_disk_hit,
             inject_write_back_delay: config.inject_write_back_delay,
             older_clients,

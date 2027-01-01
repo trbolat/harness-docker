@@ -431,7 +431,7 @@ fn refused_daemon_command_lines(scratch: &Scratch) -> Vec<(i32, Vec<String>)> {
         (1, with("--admit=all")),
         (1, with("--admit=all_of:any:hits:1")),
         (1, with("--admit=sometimes")),
-        (1, with("--hint-mode=keep --disk-max=2TB")),
+        (1, with("--disk-max=2TB")),
         (1, with("--evict=lru")),
         (1, with("--idle-shrink=0s")),
         (1, with("--idle-shrink=none")),

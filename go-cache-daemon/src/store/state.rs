@@ -1,11 +1,10 @@
-use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::sync::{Condvar, MutexGuard};
 
 use super::hardcap::{HardCapEpisode, StoreEvent};
-use super::queue::{Queue, Rank};
+use super::queue::Queue;
 use super::softcap::SoftCapExcess;
 use super::types::{IdMap, IdSet};
 use super::{ActionId, Counters, OutputId, Store};
@@ -18,7 +17,6 @@ pub(super) struct Entry {
     pub output: OutputId,
     pub put_time: i64,
     pub worktrees: BTreeSet<String>,
-    pub demoted: bool,
     /// The action's metadata is on disk.
     pub recorded: bool,
 }
@@ -38,8 +36,8 @@ pub(super) struct Output {
     pub writing_back: bool,
     /// One request is copying the disk file into RAM.
     pub promoting: bool,
-    pub ram_rank: Option<Rank>,
-    pub disk_rank: Option<Rank>,
+    pub ram_rank: Option<u64>,
+    pub disk_rank: Option<u64>,
 }
 
 impl Output {
@@ -63,7 +61,6 @@ pub(super) struct State {
     pub write_backs: u32,
     pub disk_cleanup_held: bool,
     pub worktree_logs: HashMap<String, PathBuf>,
-    pub dropped_by_hint: HashMap<ActionId, i64>,
     pub hard_cap_episode: Option<HardCapEpisode>,
     pub events: Vec<StoreEvent>,
     pub counters: Counters,
@@ -86,7 +83,6 @@ impl State {
             write_backs: 0,
             disk_cleanup_held: false,
             worktree_logs: HashMap::new(),
-            dropped_by_hint: HashMap::new(),
             hard_cap_episode: None,
             events: Vec::new(),
             counters: Counters::default(),
@@ -107,13 +103,6 @@ impl State {
         self.outputs.get(&id).map(|output| output.entries.iter().copied().collect()).unwrap_or_default()
     }
 
-    /// No live use of the output is left.
-    pub fn is_demoted(&self, id: OutputId) -> bool {
-        self.outputs.get(&id).is_some_and(|output| {
-            !output.entries.is_empty() && output.entries.iter().all(|action| self.entries[action].demoted)
-        })
-    }
-
     pub fn touch(&mut self, id: OutputId) {
         self.uses += 1;
         if let Some(output) = self.outputs.get_mut(&id) {
@@ -123,15 +112,14 @@ impl State {
 
     /// The one place that decides what each tier may evict.
     pub fn requeue(&mut self, id: OutputId) {
-        let demoted = self.is_demoted(id);
         let Some(output) = self.outputs.get_mut(&id) else { return };
-        let rank = Rank { demoted: Reverse(demoted), last_use: output.last_use };
+        let last_use = output.last_use;
         let in_ram = output.in_ram && output.size > 0 && output.evictable();
-        self.ram_queue.place(id, &mut output.ram_rank, in_ram.then_some(rank));
+        self.ram_queue.place(id, &mut output.ram_rank, in_ram.then_some(last_use));
         // An empty body frees nothing, and evicting the one empty output would
         // drop every entry that shares it.
         let on_disk = output.on_disk && output.disk_size > 0 && output.evictable();
-        self.disk_queue.place(id, &mut output.disk_rank, on_disk.then_some(rank));
+        self.disk_queue.place(id, &mut output.disk_rank, on_disk.then_some(last_use));
     }
 
     pub fn set_in_ram(&mut self, id: OutputId, in_ram: bool) {

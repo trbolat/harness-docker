@@ -62,19 +62,3 @@ impl Hasher for IdHasher {
 
 pub(super) type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
 pub(super) type IdSet<K> = HashSet<K, BuildHasherDefault<IdHasher>>;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum HintMode {
-    Drop,
-    Demote,
-}
-
-impl HintMode {
-    pub fn parse(name: &str) -> Result<HintMode, String> {
-        match name {
-            "drop" => Ok(HintMode::Drop),
-            "demote" => Ok(HintMode::Demote),
-            _ => Err(format!("hint mode {name:?}: want drop or demote")),
-        }
-    }
-}

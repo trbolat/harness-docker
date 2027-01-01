@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use go_cache_daemon::policy::AdmissionLimit;
-use go_cache_daemon::store::{ActionId, Config, HintMode, HintResult, Lease, OutputId, Store, StoreEventKind};
+use go_cache_daemon::store::{ActionId, Config, HintResult, Lease, OutputId, Store, StoreEventKind};
 use support::Scratch;
 
 #[derive(Clone)]
@@ -17,7 +17,6 @@ struct Settings {
     ram_headroom: i64,
     disk_max: i64,
     admit: &'static str,
-    hint_mode: HintMode,
     promote: bool,
     write_back_delay: Duration,
 }
@@ -27,7 +26,6 @@ const DEFAULTS: Settings = Settings {
     ram_headroom: 0,
     disk_max: 1 << 20,
     admit: "size_lt:1GB",
-    hint_mode: HintMode::Drop,
     promote: true,
     write_back_delay: Duration::ZERO,
 };
@@ -49,7 +47,6 @@ fn open_at(scratch: &Scratch, settings: Settings, run_started: i64) -> Store {
             ram_hard_max: settings.ram_max + settings.ram_headroom,
             disk_max: settings.disk_max,
             admission: AdmissionLimit::parse(settings.admit).unwrap(),
-            hint_mode: settings.hint_mode,
             promote_on_disk_hit: settings.promote,
             inject_write_back_delay: settings.write_back_delay,
         },
@@ -260,33 +257,24 @@ fn the_same_output_is_stored_once() {
 
 #[test]
 fn forget_worktree_acts_only_on_entries_no_live_worktree_used() {
-    for hint_mode in [HintMode::Drop, HintMode::Demote] {
-        let scratch = Scratch::new();
-        let store = open(&scratch, Settings { hint_mode, ..DEFAULTS });
-        let (dead, live) = (store.new_lease("/dead"), store.new_lease("/live"));
-        put(&store, &live, "live-only", &body("l", 30));
-        put(&store, &dead, "shared", &body("s", 30));
-        assert!(store.get(&live, action("shared")).unwrap().is_some());
-        put(&store, &dead, "dead-only", &body("d", 30));
-        store.release(&dead);
-        store.release(&live);
+    let scratch = Scratch::new();
+    let store = open(&scratch, DEFAULTS);
+    let (dead, live) = (store.new_lease("/dead"), store.new_lease("/live"));
+    put(&store, &live, "live-only", &body("l", 30));
+    put(&store, &dead, "shared", &body("s", 30));
+    assert!(store.get(&live, action("shared")).unwrap().is_some());
+    put(&store, &dead, "dead-only", &body("d", 30));
+    store.release(&dead);
+    store.release(&live);
 
-        let hint_result = store.forget_worktree("/dead");
+    let hint_result = store.forget_worktree("/dead");
 
-        let (dropped, demoted) = if hint_mode == HintMode::Drop { (1, 0) } else { (0, 1) };
-        assert_eq!(hint_result, HintResult { dropped, demoted, bytes: 30, kept_shared: 1 });
-        // Room for one more body: lru would evict live-only, the hint makes
-        // dead-only go first.
-        put_released(&store, "new", &body("n", 30));
-        assert!(get(&store, "live-only").is_some() && get(&store, "shared").is_some(), "{hint_mode:?}");
-        if hint_mode == HintMode::Demote {
-            let snapshot = store.snapshot();
-            assert_eq!((snapshot.disk_entries, snapshot.counters.dropped_on_evict), (0, 1));
-        }
-        assert!(get(&store, "dead-only").is_none());
-        let counters = store.snapshot().counters;
-        assert_eq!((counters.dropped_by_hint_gets, counters.dropped_by_hint_bytes), (1, 30));
-    }
+    assert_eq!(hint_result, HintResult { dropped: 1, bytes: 30, kept_shared: 1 });
+    // Room for one more body: lru would evict live-only, so dead-only must
+    // have left at the forget.
+    put_released(&store, "new", &body("n", 30));
+    assert!(get(&store, "live-only").is_some() && get(&store, "shared").is_some());
+    assert!(get(&store, "dead-only").is_none());
 }
 
 #[test]
@@ -369,7 +357,7 @@ fn worktrees_survive_a_restart() {
     let second = open(&scratch, DEFAULTS);
     let hint_result = second.forget_worktree("/dead");
 
-    assert_eq!(hint_result, HintResult { dropped: 1, demoted: 0, bytes: 60, kept_shared: 1 });
+    assert_eq!(hint_result, HintResult { dropped: 1, bytes: 60, kept_shared: 1 });
     assert!(get(&second, "dead-only").is_none());
 }
 
@@ -418,13 +406,13 @@ fn a_forgotten_worktree_used_again_survives_a_restart() {
     put(&first, &live, "shared", &body("s", 60));
     first.release(&live);
     assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
-    assert_eq!(first.forget_worktree("/dead"), HintResult { dropped: 0, demoted: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(first.forget_worktree("/dead"), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
     assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
     drop(first);
 
     let second = open(&scratch, settings);
 
-    assert_eq!(second.forget_worktree("/dead"), HintResult { dropped: 0, demoted: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(second.forget_worktree("/dead"), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
     assert_eq!(get_from(&second, "/live", "shared"), Some(body("s", 60)));
 }
 
@@ -437,13 +425,13 @@ fn a_forgotten_worktree_does_not_come_back_after_a_restart() {
     put(&first, &live, "shared", &body("s", 60));
     first.release(&live);
     assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
-    assert_eq!(first.forget_worktree("/dead"), HintResult { dropped: 0, demoted: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(first.forget_worktree("/dead"), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
     drop(first);
 
     let second = open(&scratch, settings);
 
     assert_eq!(second.forget_worktree("/dead"), HintResult::default());
-    assert_eq!(second.forget_worktree("/live"), HintResult { dropped: 1, demoted: 0, bytes: 60, kept_shared: 0 });
+    assert_eq!(second.forget_worktree("/live"), HintResult { dropped: 1, bytes: 60, kept_shared: 0 });
     assert_eq!(get_from(&second, "/live", "shared"), None);
 }
 
@@ -680,33 +668,6 @@ fn a_failed_promotion_answers_the_whole_disk_path() {
     assert_eq!(std::fs::read_to_string(&hit.path).unwrap(), content);
     store.release(&lease);
     assert_eq!(get(&store, "x"), Some(content), "the failed promotion detached the disk entry");
-}
-
-#[test]
-fn an_entry_that_leaves_admission_during_a_write_back_does_not_abort() {
-    let scratch = Scratch::new();
-    let settings = Settings {
-        ram_max: 100,
-        hint_mode: HintMode::Demote,
-        admit: "size_lt:1MB",
-        write_back_delay: Duration::from_millis(200),
-        ..DEFAULTS
-    };
-    let store = open(&scratch, settings);
-    let lease = store.new_lease("/dead");
-    put(&store, &lease, "x", &body("x", 60));
-    store.release(&lease);
-
-    thread::scope(|scope| {
-        let writing_back = scope.spawn(|| store.empty_ram());
-        thread::sleep(Duration::from_millis(100));
-        let hint = store.forget_worktree("/dead");
-        assert_eq!(hint.demoted, 1);
-        writing_back.join().unwrap();
-    });
-
-    let snapshot = store.snapshot();
-    assert_eq!((snapshot.ram_bytes, snapshot.disk_bytes), (0, 0));
 }
 
 #[test]

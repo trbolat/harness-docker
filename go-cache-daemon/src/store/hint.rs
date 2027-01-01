@@ -1,14 +1,13 @@
 use std::collections::HashMap;
 
 use super::state::Locked;
-use super::{ActionId, HintMode, OutputId, Store};
+use super::{ActionId, OutputId, Store};
 use crate::files;
 use crate::json::Object;
 
 #[derive(Default, Debug, PartialEq)]
 pub struct HintResult {
     pub dropped: i64,
-    pub demoted: i64,
     pub bytes: i64,
     pub kept_shared: i64,
 }
@@ -17,7 +16,6 @@ impl HintResult {
     pub fn to_json(&self) -> String {
         let mut object = Object::new();
         object.int("dropped", self.dropped);
-        object.int("demoted", self.demoted);
         object.int("bytes", self.bytes);
         object.int("kept_shared", self.kept_shared);
         object.finish()
@@ -47,33 +45,20 @@ impl Locked<'_> {
             let id = entry.output;
             let size = self.output(id).size;
             affected.insert(id, size);
-            match self.store.hint_mode {
-                HintMode::Drop => {
-                    hint_result.dropped += 1;
-                    self.dropped_by_hint.insert(action, size);
-                    self.detach(action);
-                }
-                HintMode::Demote => {
-                    hint_result.demoted += 1;
-                    if let Some(entry) = self.entries.get_mut(&action) {
-                        entry.demoted = true;
-                    }
-                    self.requeue(id);
-                }
-            }
+            hint_result.dropped += 1;
+            self.detach(action);
         }
         if let Some(path) = self.worktree_logs.remove(root) {
             files::remove(&path);
         }
         // Bytes counts the outputs that no other entry keeps alive.
         for (id, size) in affected {
-            let alive = self.outputs.get(&id).is_some_and(|o| !o.entries.is_empty()) && !self.is_demoted(id);
+            let alive = self.outputs.get(&id).is_some_and(|o| !o.entries.is_empty());
             if !alive {
                 hint_result.bytes += size;
             }
         }
         self.counters.hint_dropped += hint_result.dropped;
-        self.counters.hint_demoted += hint_result.demoted;
         self.counters.hint_kept_shared += hint_result.kept_shared;
         hint_result
     }

@@ -61,7 +61,6 @@ pub fn daemon_flags(scratch: &Scratch) -> Vec<(&'static str, String)> {
         ("disk-dir", scratch.path("disk")),
         ("disk-max", "300MB".into()),
         ("admit", "size_lt:1GB".into()),
-        ("hint-mode", "drop".into()),
         ("promote-on-disk-hit", "true".into()),
         ("watch-worktrees", "none".into()),
         ("idle-shrink", "1h".into()),

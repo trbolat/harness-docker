@@ -15,7 +15,6 @@ if [[ "${GO_CACHE_DAEMON:-}" == yes ]]; then
     --disk-dir "${GO_CACHE_DAEMON_DISK_DIR:?GO_CACHE_DAEMON_DISK_DIR must be set when GO_CACHE_DAEMON=yes}"
     --disk-max "${GO_CACHE_DAEMON_DISK_MAX:?GO_CACHE_DAEMON_DISK_MAX must be set when GO_CACHE_DAEMON=yes}"
     --admit "${GO_CACHE_DAEMON_ADMIT:?GO_CACHE_DAEMON_ADMIT must be set when GO_CACHE_DAEMON=yes}"
-    --hint-mode "${GO_CACHE_DAEMON_HINT_MODE:?GO_CACHE_DAEMON_HINT_MODE must be set when GO_CACHE_DAEMON=yes}"
     "--promote-on-disk-hit=${GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT:?GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT must be set when GO_CACHE_DAEMON=yes}"
     --watch-worktrees "${GO_CACHE_DAEMON_WATCH_WORKTREES:?GO_CACHE_DAEMON_WATCH_WORKTREES must be set when GO_CACHE_DAEMON=yes}"
     --idle-shrink "${GO_CACHE_DAEMON_IDLE_SHRINK:?GO_CACHE_DAEMON_IDLE_SHRINK must be set when GO_CACHE_DAEMON=yes}"

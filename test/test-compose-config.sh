@@ -72,7 +72,6 @@ for entry in \
   "GO_CACHE_DAEMON_DISK_DIR: $home/.cache/go-cache-daemon/disk" \
   'GO_CACHE_DAEMON_DISK_MAX: 20GB' \
   'GO_CACHE_DAEMON_ADMIT: size_lt:1MB' \
-  'GO_CACHE_DAEMON_HINT_MODE: drop' \
   'GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT: "true"' \
   'GO_CACHE_DAEMON_WATCH_WORKTREES: 10s' \
   'GO_CACHE_DAEMON_IDLE_SHRINK: 30m' \

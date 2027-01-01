@@ -83,7 +83,6 @@ only when `GO_CACHE_DAEMON=yes`; the binary validates the values at start.
 | `GO_CACHE_DAEMON_RAM_HARD_MAX` | `6GB` | RAM tier hard cap; new bodies spill to disk once it is reached |
 | `GO_CACHE_DAEMON_DISK_MAX` | `20GB` | disk tier cap |
 | `GO_CACHE_DAEMON_ADMIT` | `size_lt:1MB` | entries under this size are admitted to disk; only `size_lt:<size>` is accepted |
-| `GO_CACHE_DAEMON_HINT_MODE` | `drop` | what happens to the entries of a removed worktree: `drop` or `demote` |
 | `GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT` | `true` | promote a disk hit back into RAM |
 | `GO_CACHE_DAEMON_WATCH_WORKTREES` | `10s` | worktree-root scan interval (`none` disables); entries of a removed worktree leave |
 | `GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN` | `true` | flush admitted entries at shutdown |
@@ -155,8 +154,8 @@ header, while `disk_files_written` counts only new files, so an append to an
 existing log adds no file.
 
 Forgetting a worktree removes its root from the worktree set of every entry
-that has it; an entry whose set becomes empty is dropped or demoted, while an
-entry shared with another worktree stays. The worktree's log and map entry
+that has it; an entry whose set becomes empty is dropped, while an entry
+shared with another worktree stays. The worktree's log and map entry
 are deleted, and a worktree built in again afterwards is recorded again in a
 new log. At start the daemon restores the metadata first and then reads every
 log, adding each root to the restored entries its lines name; a log with an
@@ -322,6 +321,11 @@ The first version keeps the smallest design that the measurements support:
 
 - **LRU only.** No other eviction policy; the RAM tier and the disk tier evict
   least recently used entries.
+- **One admission rule.** Only entries whose body is under the configured
+  `size_lt` threshold are written to disk; there are no age, hit, sharing or
+  compound criteria.
+- **Drop only on worktree removal.** The entries of a removed worktree that no
+  other worktree uses are deleted; there is no demotion mode.
 - **No compression.** Entries are stored as Go hands them over.
 - **No pin lifetime.** A file is held only while a client uses it; there is no
   separate pin lease or expiry.

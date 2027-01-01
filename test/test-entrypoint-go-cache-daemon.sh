@@ -78,7 +78,6 @@ daemon_settings=(
   GO_CACHE_DAEMON_DISK_DIR="$TMP_ROOT/disk"
   GO_CACHE_DAEMON_DISK_MAX=20GB
   GO_CACHE_DAEMON_ADMIT=size_lt:1MB
-  GO_CACHE_DAEMON_HINT_MODE=drop
   GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT=true
   GO_CACHE_DAEMON_WATCH_WORKTREES=10s
   GO_CACHE_DAEMON_IDLE_SHRINK=30m
@@ -140,7 +139,7 @@ for value in '' no; do
   fi
 done
 
-expected_flags="--socket $TMP_ROOT/daemon.sock --ram-dir $TMP_ROOT/ram --ram-max 4GB --ram-hard-max 6GB --disk-dir $TMP_ROOT/disk --disk-max 20GB --admit size_lt:1MB --hint-mode drop --promote-on-disk-hit=true --watch-worktrees 10s --idle-shrink 30m --stats-interval 60s --flush-on-shutdown=true --log-dir $TMP_ROOT/log"
+expected_flags="--socket $TMP_ROOT/daemon.sock --ram-dir $TMP_ROOT/ram --ram-max 4GB --ram-hard-max 6GB --disk-dir $TMP_ROOT/disk --disk-max 20GB --admit size_lt:1MB --promote-on-disk-hit=true --watch-worktrees 10s --idle-shrink 30m --stats-interval 60s --flush-on-shutdown=true --log-dir $TMP_ROOT/log"
 
 # With the daemon on: directories are created for the host user, the settings
 # are checked in the foreground and the supervisor starts in the background,
@@ -170,7 +169,7 @@ fi
 # or install call.
 for missing in GO_CACHE_DAEMON_SOCKET GO_CACHE_DAEMON_RAM_DIR GO_CACHE_DAEMON_RAM_SOFT_MAX \
                GO_CACHE_DAEMON_RAM_HARD_MAX GO_CACHE_DAEMON_DISK_DIR GO_CACHE_DAEMON_DISK_MAX \
-               GO_CACHE_DAEMON_ADMIT GO_CACHE_DAEMON_HINT_MODE GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT \
+               GO_CACHE_DAEMON_ADMIT GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT \
                GO_CACHE_DAEMON_WATCH_WORKTREES GO_CACHE_DAEMON_IDLE_SHRINK \
                GO_CACHE_DAEMON_STATS_INTERVAL GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN \
                GO_CACHE_DAEMON_LOG_DIR GO_CACHE_DAEMON_FALLBACK_DIR; do

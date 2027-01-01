@@ -40,7 +40,7 @@ impl Locked<'_> {
         self.touch(id);
         let path = self.readable_output_path(id, false)?;
         let on_disk = self.output(id).on_disk;
-        if on_disk && self.is_indexed(action, serial) && self.admits(action) {
+        if on_disk && self.is_indexed(action, serial) && self.admits(id) {
             self.write_meta(action);
         }
         self.admit_empty(action, serial);
@@ -152,15 +152,12 @@ impl Locked<'_> {
             output: id,
             put_time: 0,
             worktrees: Default::default(),
-            demoted: false,
             recorded: false,
         });
         entry.put_time = now_unix_nanos();
-        entry.demoted = false;
         let serial = entry.serial;
         self.join_worktree(action, &lease.worktree);
         self.output(id).entries.insert(action);
-        self.dropped_by_hint.remove(&action);
         serial
     }
 }

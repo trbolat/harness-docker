@@ -1,30 +1,22 @@
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use super::OutputId;
 
-/// Eviction order: demoted files first, then least recently used.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Rank {
-    pub demoted: Reverse<bool>,
-    pub last_use: u64,
-}
-
-/// The files one tier may evict now.
+/// The files one tier may evict now, least recently used first.
 #[derive(Default)]
-pub(super) struct Queue(BTreeSet<(Rank, OutputId)>);
+pub(super) struct Queue(BTreeSet<(u64, OutputId)>);
 
 impl Queue {
-    /// Makes the output's membership and position match `rank`; `queued` is
+    /// Makes the output's membership and position match `last_use`; `queued` is
     /// where it stands now.
-    pub fn place(&mut self, id: OutputId, queued: &mut Option<Rank>, rank: Option<Rank>) {
-        if *queued == rank {
+    pub fn place(&mut self, id: OutputId, queued: &mut Option<u64>, last_use: Option<u64>) {
+        if *queued == last_use {
             return;
         }
         if let Some(old) = queued.take() {
             self.0.remove(&(old, id));
         }
-        if let Some(new) = rank {
+        if let Some(new) = last_use {
             self.0.insert((new, id));
             *queued = Some(new);
         }

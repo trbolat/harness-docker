@@ -16,8 +16,7 @@ impl Store {
 
 impl Locked<'_> {
     /// Rebuilds the disk index from the action metadata and worktree logs.
-    /// Hits and demotions are not persisted and start empty; recency follows
-    /// the put time.
+    /// Recency follows the put time.
     pub(super) fn restore(&mut self) -> io::Result<()> {
         for meta in self.read_metas()? {
             self.restore_entry(meta)?;
@@ -84,7 +83,6 @@ impl Locked<'_> {
             output: id,
             put_time: meta.put_time,
             worktrees: Default::default(),
-            demoted: false,
             recorded: true,
         };
         self.entries.insert(meta.action, entry);
