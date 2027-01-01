@@ -54,7 +54,17 @@ fn is_older_client(proc_root: &Path, pid: u32, own_exe: &Path, daemon_started: u
     if args.next() != Some(b"client".as_slice()) {
         return Ok(false);
     }
-    Ok(process_start_ticks(proc_root, pid)? < daemon_started)
+    Ok(started_before(process_start_ticks(proc_root, pid), daemon_started))
+}
+
+/// A process whose start time cannot be read counts as an older client; one
+/// that no longer exists is not unreadable.
+fn started_before(started: io::Result<u64>, daemon_started: u64) -> bool {
+    match started {
+        Ok(started) => started < daemon_started,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
 }
 
 fn process_start_ticks(proc_root: &Path, pid: impl std::fmt::Display) -> io::Result<u64> {
@@ -79,5 +89,40 @@ mod tests {
         assert_eq!(parse_start_ticks(stat).unwrap(), 987_654_321);
         assert!(parse_start_ticks("1234 no-command").is_err());
         assert!(parse_start_ticks("1234 (comm) R 1 2").is_err());
+    }
+
+    fn stat_line(start_ticks: u64) -> String {
+        format!("1234 (client) R 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 {start_ticks} 20")
+    }
+
+    fn fake_proc(root: &Path) {
+        let exe = std::fs::read_link("/proc/self/exe").unwrap();
+        std::fs::create_dir_all(root.join("self")).unwrap();
+        std::os::unix::fs::symlink(&exe, root.join("self/exe")).unwrap();
+        std::fs::write(root.join("self/stat"), stat_line(100)).unwrap();
+        std::fs::create_dir_all(root.join("123")).unwrap();
+        std::os::unix::fs::symlink(&exe, root.join("123/exe")).unwrap();
+        std::fs::write(root.join("123/cmdline"), b"go-cache-daemon\0client\0").unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_stat_counts_as_an_older_client_but_a_gone_process_does_not() {
+        let root = std::env::temp_dir().join(format!("older-clients-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        fake_proc(&root);
+        std::fs::write(root.join("123/stat"), stat_line(50)).unwrap();
+        let older = OlderClients::in_proc(&root).unwrap();
+        assert!(older.any_alive().unwrap(), "an older client was missed");
+
+        std::fs::write(root.join("123/stat"), stat_line(150)).unwrap();
+        assert!(!older.any_alive().unwrap(), "a newer client counted as older");
+
+        std::fs::remove_file(root.join("123/stat")).unwrap();
+        std::fs::create_dir(root.join("123/stat")).unwrap();
+        assert!(older.any_alive().unwrap(), "an unreadable stat was not counted as alive");
+
+        std::fs::remove_dir(root.join("123/stat")).unwrap();
+        assert!(!older.any_alive().unwrap(), "a process that no longer exists counted as alive");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
