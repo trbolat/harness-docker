@@ -38,7 +38,7 @@ impl Locked<'_> {
         } else {
             self.counters.hits_disk += 1;
         }
-        let path = match self.readable_output_path(id, self.store.promote_on_disk_hit) {
+        let path = match self.readable_output_path(id, self.store.config.promote_on_disk_hit) {
             Ok(path) => path,
             Err(error) => {
                 // An unreadable disk file must not fail every later get as well.

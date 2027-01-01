@@ -76,12 +76,7 @@ impl Config {
 pub struct Store {
     ram: Tier,
     disk: Tier,
-    ram_max: i64,
-    ram_hard_max: i64,
-    disk_max: i64,
-    admission: AdmissionLimit,
-    promote_on_disk_hit: bool,
-    inject_write_back_delay: Duration,
+    config: Config,
     older_clients: OlderClients,
 
     state: Mutex<State>,
@@ -94,17 +89,15 @@ impl Store {
     /// rebuilds the index of the disk tier.
     pub fn open(config: Config, run_started: i64) -> io::Result<Store> {
         let older_clients = OlderClients::for_current_process()?;
+        let ram = Tier::new(config.ram_dir.join(run_dir_name(run_started)));
+        let disk = Tier::new(config.disk_dir.clone());
+        let state = Mutex::new(State::new(config.ram_max));
         let store = Store {
-            ram: Tier::new(config.ram_dir.join(run_dir_name(run_started))),
-            disk: Tier::new(config.disk_dir),
-            ram_max: config.ram_max,
-            ram_hard_max: config.ram_hard_max,
-            disk_max: config.disk_max,
-            admission: config.admission,
-            promote_on_disk_hit: config.promote_on_disk_hit,
-            inject_write_back_delay: config.inject_write_back_delay,
+            ram,
+            disk,
+            config,
             older_clients,
-            state: Mutex::new(State::new(config.ram_max)),
+            state,
             write_back_done: Condvar::new(),
             promotion_done: Condvar::new(),
         };

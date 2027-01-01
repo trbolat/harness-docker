@@ -26,7 +26,7 @@ impl Locked<'_> {
     }
 
     fn evict_for(&mut self, size: i64) -> bool {
-        let (soft_cap, hard_cap) = (self.store.ram_max, self.store.ram_hard_max);
+        let (soft_cap, hard_cap) = (self.store.config.ram_max, self.store.config.ram_hard_max);
         while self.ram_bytes + self.ram_reserved + size > soft_cap {
             // Evicting cannot help a body that does not fit beside the pinned
             // files and the copies in flight to pinned ones.
@@ -41,11 +41,11 @@ impl Locked<'_> {
     }
 
     fn trim_ram(&mut self) {
-        while self.ram_bytes + self.ram_reserved > self.store.ram_max {
+        while self.ram_bytes + self.ram_reserved > self.store.config.ram_max {
             let Some(victim) = self.ram_queue.next() else { break };
             self.evict_from_ram(victim);
         }
-        if self.ram_bytes + self.ram_reserved <= self.store.ram_max {
+        if self.ram_bytes + self.ram_reserved <= self.store.config.ram_max {
             self.end_hard_cap_episode();
         }
     }
@@ -77,7 +77,7 @@ impl Locked<'_> {
     }
 
     pub(super) fn admits(&self, id: OutputId) -> bool {
-        self.outputs.get(&id).is_some_and(|output| self.store.admission.admits(output.size))
+        self.outputs.get(&id).is_some_and(|output| self.store.config.admission.admits(output.size))
     }
 
     pub(super) fn any_admitted(&self, id: OutputId) -> bool {
@@ -125,7 +125,7 @@ impl Locked<'_> {
 
         let store = self.store;
         let packed = self.unlocked(|| {
-            thread::sleep(store.inject_write_back_delay);
+            thread::sleep(store.config.inject_write_back_delay);
             store.disk.pack(&store.ram_path(id))
         });
 
@@ -232,7 +232,7 @@ impl Locked<'_> {
         if self.disk_cleanup_held {
             return;
         }
-        while self.disk_bytes > self.store.disk_max {
+        while self.disk_bytes > self.store.config.disk_max {
             let Some(id) = self.disk_queue.next() else { return };
             self.counters.evictions_disk += 1;
             self.drop_disk_copy(id);

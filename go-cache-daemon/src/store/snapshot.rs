@@ -85,8 +85,8 @@ impl Store {
             disk_entries: count(|output| output.on_disk),
             ram_over_soft_seconds: locked.over_soft.duration().as_secs_f64(),
             ram_hard_peak_bytes: locked.over_soft.peak,
-            ram_soft_max: locked.store.ram_max,
-            ram_hard_max: locked.store.ram_hard_max,
+            ram_soft_max: locked.store.config.ram_max,
+            ram_hard_max: locked.store.config.ram_hard_max,
             pinned_bytes: locked.pinned_bytes,
             counters: locked.counters,
         }
