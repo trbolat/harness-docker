@@ -98,6 +98,13 @@ fn must_build(client: &str, scratch: &Scratch, binary: &str) -> String {
     out
 }
 
+fn histogram_total(value: &go_cache_daemon::json::Value) -> i64 {
+    let go_cache_daemon::json::Value::Array(buckets) = value else {
+        panic!("not a histogram: {value:?}");
+    };
+    buckets.iter().map(|bucket| bucket.int("n").unwrap()).sum()
+}
+
 fn take_turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     let turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -121,8 +128,9 @@ fn the_second_build_is_served_from_the_cache() {
     assert!(gets > 0 && misses <= 2 && hits == gets - misses);
     // The client reported its round trips, which the daemon could read.
     let stats = running.stats();
-    let rtt = format!("{:?}", stats.field("client_rtt_get").unwrap());
-    assert!(rtt.chars().any(|c| ('1'..='9').contains(&c)) && stats.float("client_cpu_seconds").unwrap() > 0.0);
+    let rtt_get = histogram_total(stats.field("client_rtt_get").unwrap());
+    assert!(rtt_get > 0, "the client reported no get round trips");
+    assert!(stats.float("client_cpu_seconds").unwrap() > 0.0);
     assert_eq!(running.counter("clients_live"), 0);
     running.shutdown();
 }
@@ -274,8 +282,11 @@ fn a_flush_on_shutdown_starts_the_next_daemon_warm() {
     first.shutdown();
     let second = Daemon::start(&scratch, &[]);
 
-    must_build(BINARY, &scratch, "warm");
+    let warm = must_build(BINARY, &scratch, "warm");
 
+    assert!(warm.is_empty(), "the warm build warned: {warm}");
+    let hits = second.counter("hits_ram") + second.counter("hits_disk");
+    assert!(hits >= 100, "only {hits} hits in the warm build: {}", second.log());
     assert!(second.counter("gets") > 0 && second.counter("misses") <= 2);
     second.shutdown();
 }

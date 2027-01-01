@@ -272,6 +272,7 @@ fn a_stale_run_directory_is_removed_once_no_older_client_is_alive() {
 
 #[test]
 fn a_stale_file_directly_under_the_ram_directory_is_removed() {
+    let _turn = older_client_turn();
     let scratch = Scratch::new();
     let log = scratch.path("log");
     let ram = scratch.0.join("ram");
@@ -576,6 +577,7 @@ fn the_watcher_logs_a_failed_worktree_forget_and_retries() {
 
 #[test]
 fn fallback_files_are_removed_at_start_and_on_the_ten_second_pass() {
+    let _turn = older_client_turn();
     let scratch = Scratch::new();
     let fallback = scratch.0.join("fallback");
     std::fs::create_dir_all(&fallback).unwrap();
