@@ -333,6 +333,99 @@ at once can race. Do not fetch the same crates on the host and in the sandbox at
 the same time. The bind-mount allowlist is derived from the
 rendered Compose file, so these mounts need no extra configuration.
 
+### Go build cache daemon
+
+The Go build cache daemon is an optional RAM-first cache for Go builds,
+switched in `config/.env`:
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `GO_CACHE_DAEMON` | `yes`, `no` | `no` |
+
+It is off by default. Any other value stops a build with an error and shows
+as a note in `status`. `yes` builds the daemon into the image and needs both
+the Go and the Rust toolchains on: the daemon is a Rust binary built from
+source in its own image stage, and the Go toolchain is what it serves. A build
+with `GO_CACHE_DAEMON=yes` and either toolchain off stops with
+`GO_CACHE_DAEMON=yes needs the Rust and Go toolchains on`.
+
+Why it exists: `GOCACHE` (`~/.cache/go-build`) in the container's writable
+layer is nearly all of the disk writes a busy container makes, and build cache
+keys include the worktree path, so many worktrees each add their own entries.
+With the daemon on, `GOCACHEPROG` points Go at the daemon's client, which keeps
+the build cache in RAM first and writes only entries under 1 MB to disk:
+measured on a day workload of four parallel worktrees, disk writes dropped from
+26.4 GB to 5.75 GB while the hit rate stayed at 88.9%. The measurements and
+the design are in [docs/go-cache-daemon-spec.md](go-cache-daemon-spec.md).
+
+RAM cost: the daemon's RAM tier lives on the `/tmp` tmpfs and can grow up to
+its hard cap, **6 GB by default per container** (soft cap 4 GB, above which the
+daemon evicts least recently used entries; the hard cap is exceeded only while
+a running `go` command still holds a file). After 30 minutes without a client
+the daemon shrinks the RAM tier back to empty. Every container runs its own
+daemon; one tier shared across containers is not built.
+
+The settings are read from `config/.env` and passed to the container by the
+controller's compose override; the controller does not validate them, the
+daemon refuses a bad value at container start:
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `GO_CACHE_DAEMON` | `yes` turns the daemon, `GOCACHEPROG` and its environment on; `no` leaves Go's own disk cache | `no` |
+| `GO_CACHE_DAEMON_RAM_SOFT_MAX` | RAM tier soft cap; eviction starts above it | `4GB` |
+| `GO_CACHE_DAEMON_RAM_HARD_MAX` | RAM tier hard cap per container | `6GB` |
+| `GO_CACHE_DAEMON_DISK_MAX` | disk tier cap for admitted small entries | `20GB` |
+| `GO_CACHE_DAEMON_ADMIT` | size rule for entries written to disk | `size_lt:1MB` |
+| `GO_CACHE_DAEMON_HINT_MODE` | what a hint for a missing action does: `drop` or `demote` | `drop` |
+| `GO_CACHE_DAEMON_PROMOTE_ON_DISK_HIT` | move a disk hit back into RAM | `true` |
+| `GO_CACHE_DAEMON_WATCH_WORKTREES` | scan interval for worktree roots whose entries have left, or `none` | `10s` |
+| `GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN` | flush admitted entries when the daemon receives SIGTERM | `true` |
+| `GO_CACHE_DAEMON_IDLE_SHRINK` | empty the RAM tier after this long without a client | `30m` |
+| `GO_CACHE_DAEMON_STATS_INTERVAL` | how often the daemon writes a stats record | `60s` |
+| `GO_CACHE_DAEMON_RPC_TIMEOUT` | client RPC timeout before the fallback directory answers | `10s` |
+| `GO_CACHE_DAEMON_LOG_DIR` | log directory | `$HOST_HOME/.cache/go-cache-daemon/log` |
+| `GO_CACHE_DAEMON_SOCKET` | fixed: unix socket of the daemon; not a `config/.env` key | `/tmp/go-cache-daemon/daemon.sock` |
+| `GO_CACHE_DAEMON_RAM_DIR` | fixed: RAM tier directory on the `/tmp` tmpfs; not a `config/.env` key | `/tmp/go-cache-daemon/ram` |
+| `GO_CACHE_DAEMON_FALLBACK_DIR` | fixed: directory the client uses when the daemon is unreachable; not a `config/.env` key | `/tmp/go-cache-daemon/fallback` |
+| `GO_CACHE_DAEMON_DISK_DIR` | fixed: disk tier directory; not a `config/.env` key | `$HOST_HOME/.cache/go-cache-daemon/disk` |
+
+The entrypoint creates the daemon directories owned by the host user, runs
+`go-cache-daemon supervise --check` in the foreground so an invalid setting
+stops the container start, and then starts the supervisor in the background as
+the host user. The compose override adds all of this only when the flag is on;
+with it off none of the variables is set and Go keeps using `GOCACHE` as
+before.
+
+When the daemon dies, the client answers a miss and writes to the fallback
+directory on `/tmp`, so builds continue, uncached for that `go` command instead
+of failing. The supervisor restarts the daemon and logs the exit and restart
+in the events log.
+
+`go tool` and `go run` run without `GOCACHEPROG`: a `go` symlink in
+`/usr/local/lib/harness-docker/guard-bin` dispatches them through the same
+binary's pass-through mode, because Go caches `go tool` and `go run`
+executables only in its own disk cache. `go-cache-trim` is unchanged and keeps
+capping `GOCACHE` with `GO_CACHE_CAP_GB` in both states; with the daemon on,
+`GOCACHE` holds only those pass-through entries.
+
+Logs are written per container under
+`<log dir>/<container hostname>/stats.jsonl` and `events.jsonl` (in the
+container's writable layer, so they do not survive a rebuild). Read them on a
+running container with:
+
+```bash
+go-cache-daemon report --log-dir "$GO_CACHE_DAEMON_LOG_DIR" --since 24h --until now
+```
+
+It prints one block per container: uptime, restarts and exit causes, peak RAM,
+spill, fallbacks, disk bytes written and the hit rate.
+
+`docker stop` lets the daemon flush: compose's `init` would forward SIGTERM only
+to the exec'd command, so the controller sets `TINI_KILL_PROCESS_GROUP=1` with
+the daemon on, and the signal reaches the supervisor's process group; the
+supervisor forwards it to the daemon and waits for its shutdown flush before
+exiting.
+
 ### Browser / E2E toolchain
 
 The browser/E2E toolchain installs headless Chromium for browser tests driven by
@@ -654,7 +747,10 @@ Docker Desktop and Docker Engine reach host helpers via
 Go's build cache lives at `GOCACHE` (`~/.cache/go-build`) in the container's
 writable layer, where Go alone only drops entries unused for five days; build
 cache keys include the worktree path, so many worktrees each produce their own
-entries. The entrypoint validates `GO_CACHE_CAP_GB` (default 40) at start-up and
+entries. With the [Go build cache daemon](#go-build-cache-daemon) on, `GOCACHE`
+holds only the `go tool` and `go run` pass-through entries and the daemon keeps
+the build cache in RAM; the cap and trim loop below run in both states. The
+entrypoint validates `GO_CACHE_CAP_GB` (default 40) at start-up and
 refuses to start with an invalid value, then runs `go-cache-trim` in the
 background as the host user. The trim runs only when `GOCACHE` is set, which
 the compose setup does; a plain `docker run` without that variable starts

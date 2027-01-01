@@ -4,6 +4,7 @@ The repository is split into small host and container helpers:
 
 - `docker-filter-proxy/` validates Docker API requests before forwarding them.
 - `beeper/` is an optional host-side HTTP notification server.
+- `go-cache-daemon/` is the optional Rust daemon and client for the Go build cache behind `GOCACHEPROG`.
 - `scripts/` contains container entrypoints and wrappers.
 - `docker/` contains system configuration installed in the image.
 - `config/` holds committed examples; machine-local files remain ignored.

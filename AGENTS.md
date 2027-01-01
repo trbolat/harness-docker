@@ -47,6 +47,7 @@
 - `docker-filter-proxy/` — Docker API validation layer in front of the socket proxy.
 - `beeper/` — optional host-side HTTP notification server.
 - `mcpbridge/` — optional host-side MCP federation gateway.
+- `go-cache-daemon/` — the Rust daemon and client that serve the Go build cache from RAM behind `GOCACHEPROG`.
 - `config/` — examples and gitignored local configuration.
 - `gpg-keys/` — local signing keys; only its placeholder is committed.
 - `test/` — host-side integration and regression tests.

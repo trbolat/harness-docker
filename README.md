@@ -92,12 +92,17 @@ while it is on. The optional security audit toolchain is switched by
 and secret scans. The optional observability toolchain is switched by
 `OBSERVABILITY_TOOLCHAIN` (`yes` or `no`; default `no`) and installs
 `promtool` and `mimirtool` for Prometheus rules and Grafana Mimir alerts. The
+optional Go build cache daemon is switched by `GO_CACHE_DAEMON` (`yes` or
+`no`; default `no`), needs the Go and Rust toolchains on, and serves the Go
+build cache from RAM behind `GOCACHEPROG` (see
+[Go build cache daemon](docs/setup.md#go-build-cache-daemon)). The
 optional Slack CLI is switched by `SLACKCLI_TOOL` (`yes`,
 `auto`, or `no`; default `auto`, which enables it when the host has `slackcli`
 in `PATH` or a real `~/.config/slackcli` state directory); when it is on, the
 image installs the pinned official release and `~/.config/slackcli` is mounted
 read-write from the host. See
 [Language toolchains](docs/setup.md#language-toolchains),
+[Go build cache daemon](docs/setup.md#go-build-cache-daemon),
 [Browser / E2E toolchain](docs/setup.md#browser--e2e-toolchain),
 [Security audit toolchain](docs/setup.md#security-audit-toolchain),
 [Observability toolchain](docs/setup.md#observability-toolchain),
@@ -107,7 +112,8 @@ read-write from the host. See
 ## Documentation
 
 - [Setup and host integration](docs/setup.md), including
-  [language toolchains](docs/setup.md#language-toolchains) and
+  [language toolchains](docs/setup.md#language-toolchains),
+  [Go build cache daemon](docs/setup.md#go-build-cache-daemon), and
   [disk usage](docs/setup.md#disk-usage)
 - Harnesses: [Claude Code](docs/claude-code.md), [Codex](docs/codex.md),
   [pi](docs/pi.md), [Mistral Vibe](docs/vibe.md), [OpenCode](docs/opencode.md),
