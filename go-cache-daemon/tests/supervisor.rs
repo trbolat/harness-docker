@@ -7,9 +7,10 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use go_cache_daemon::json::Value;
-use go_cache_daemon::wire::{Conn, Hello, Op, Request};
+use go_cache_daemon::wire::{Conn, Hello, Op, Request, Response};
 use support::{
-    BINARY, SIGINT, SIGKILL, SIGTERM, Scratch, Supervisor, command_line, daemon_flags_with, log_events, send_signal,
+    BINARY, SIGINT, SIGKILL, SIGTERM, Scratch, Supervisor, command_line, daemon_flags_with, log_events, log_stats,
+    send_signal,
 };
 
 fn events(log_dir: &str, src: &str, name: &str) -> Vec<Value> {
@@ -55,6 +56,10 @@ fn put(connection: &(Conn, String), name: u8, body: &[u8]) {
         ..Default::default()
     };
     conn.ask(request).unwrap();
+}
+
+fn get(connection: &(Conn, String), name: u8) -> Response {
+    connection.0.ask(Request { op: Op::Get, action_id: vec![name; 32], ..Default::default() }).unwrap()
 }
 
 fn close(connection: &(Conn, String)) {
@@ -198,4 +203,42 @@ fn an_unusable_log_directory_stops_the_supervisor() {
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("log directory:"), "{stderr}");
     assert!(!PathBuf::from(scratch.socket()).exists());
+}
+
+#[test]
+fn the_report_reads_what_a_supervised_daemon_wrote() {
+    let scratch = Scratch::new();
+    let log = scratch.path("log");
+    let supervisor =
+        Supervisor::start(&scratch, &[("ram-max", "100"), ("ram-hard-max", "150"), ("stats-interval", "100ms")]);
+    let session = connect(&scratch);
+    for name in 1..=4u8 {
+        put(&session, name, &[b'x'; 60]);
+    }
+    assert!(!get(&session, 1).miss);
+    assert!(get(&session, 99).miss);
+    close(&session);
+    wait_until("stats line with the gets", || {
+        log_stats(Path::new(&log)).last().is_some_and(|line| line.int("misses").unwrap() >= 1)
+    });
+
+    let pid = daemon_pid(&log);
+    send_signal(pid, SIGKILL).unwrap();
+    wait_until("daemon_exit", || events(&log, "supervisor", "daemon_exit").len() == 1);
+    wait_until("restart", || events(&log, "supervisor", "daemon_restart").len() == 1);
+    supervisor.wait_for_daemon();
+    supervisor.send_signal(SIGTERM);
+    let status = supervisor.wait();
+    assert!(status.success(), "supervisor exit {status}");
+
+    let out =
+        Command::new(BINARY).args(["report", "--log-dir", &log, "--since", "1h", "--until", "now"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let report = String::from_utf8_lossy(&out.stdout);
+    assert!(report.contains("  restarts          1\n"), "{report}");
+    assert!(report.contains("  daemon exits      2 (code 0: 1, signal 9: 1)\n"), "{report}");
+    assert!(report.contains("  hard cap reached  1\n"), "{report}");
+    assert!(report.contains("(episodes: 1,"), "{report}");
+    assert!(report.contains("2 gets"), "{report}");
+    assert!(report.contains("  malformed lines   0\n"), "{report}");
 }

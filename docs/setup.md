@@ -423,8 +423,30 @@ running container with:
 go-cache-daemon report --log-dir "$GO_CACHE_DAEMON_LOG_DIR" --since 24h --until now
 ```
 
-It prints one block per container: uptime, restarts and exit causes, peak RAM,
-spill, fallbacks, disk bytes written and the hit rate.
+`--log-dir`, `--since` and `--until` are required. `--since` is a positive
+duration (`24h`, `168h`; there is no day unit) or an RFC 3339 time, and
+`--until` is `now` or an RFC 3339 time. The window includes `--since` and
+excludes `--until`, so adjacent windows add up. A daemon still running counts
+up to its last stats line, at most one stats interval short. The report prints
+one block per container, all rows always:
+
+```
+container-a
+  uptime            59m59s
+  restarts          1
+  daemon exits      2 (code 1: 1, signal 9: 1)
+  failed starts     0
+  peak RAM          4.5GB (soft cap 4.0GB, hard cap 6.0GB)
+  over soft cap     45s
+  hard cap reached  1
+  spill             25.0MB (episodes: 1, files: 3)
+  idle shrinks      1
+  worktree drops    2
+  client fallbacks  3 (daemon_gone: 2, ram_dir_full: 1)
+  disk written      562.0MB
+  hit rate          90.5% of 1050 gets (RAM 900, disk 50, misses 100)
+  malformed lines   4
+```
 
 `docker stop` lets the daemon flush: compose's `init` would forward SIGTERM only
 to the exec'd command, so the controller sets `TINI_KILL_PROCESS_GROUP=1` with

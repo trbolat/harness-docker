@@ -156,6 +156,13 @@ fn without_a_daemon_the_build_uses_the_fallback_directory() {
     assert_eq!(fallbacks.len(), 1);
     assert_eq!(fallbacks[0].string("reason").unwrap(), "daemon_gone");
     assert_eq!(fallbacks[0].string("op").unwrap(), "hello");
+    let report = Command::new(BINARY)
+        .args(["report", "--log-dir", &scratch.path("log"), "--since", "1h", "--until", "now"])
+        .output()
+        .unwrap();
+    assert!(report.status.success(), "{report:?}");
+    let text = String::from_utf8_lossy(&report.stdout);
+    assert!(text.contains("client fallbacks  1 (daemon_gone: 1)\n"), "{text}");
 }
 
 #[test]

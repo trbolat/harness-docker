@@ -4,6 +4,7 @@ mod client;
 mod control;
 mod daemon;
 mod flags;
+mod report;
 mod supervise;
 
 use std::os::unix::net::UnixStream;
@@ -11,7 +12,7 @@ use std::process::ExitCode;
 
 use flags::{FlagSet, Kind};
 
-const USAGE: &str = "usage: go-cache-daemon daemon|client|supervise|stats|hint|shutdown [flags]";
+const USAGE: &str = "usage: go-cache-daemon daemon|client|supervise|report|stats|hint|shutdown [flags]";
 
 enum Failure {
     /// Help was asked for and has been printed.
@@ -58,6 +59,7 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
             let _signals = caught(crate::os::catch_termination())?;
             client::run(args)
         }
+        "report" => report::run(args),
         "stats" => control::stats(args),
         "hint" => control::hint(args),
         "shutdown" => control::shutdown(args),

@@ -13,6 +13,7 @@ pub mod metrics;
 pub mod os;
 pub mod passthrough;
 pub mod policy;
+pub mod report;
 pub mod store;
 pub mod supervisor;
 pub mod timestamp;

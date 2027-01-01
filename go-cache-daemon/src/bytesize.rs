@@ -12,3 +12,12 @@ pub fn parse(text: &str) -> Result<i64, String> {
         _ => Err(format!("size {text:?}: want a positive number of bytes, NNMB or NNGB")),
     }
 }
+
+/// One decimal in the largest unit of parse that fits, for people to read.
+pub fn format(bytes: i64) -> String {
+    match bytes {
+        1_073_741_824.. => format!("{:.1}GB", bytes as f64 / 1_073_741_824.0),
+        1_048_576.. => format!("{:.1}MB", bytes as f64 / 1_048_576.0),
+        _ => format!("{bytes} bytes"),
+    }
+}

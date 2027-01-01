@@ -219,6 +219,37 @@ one file per writer.
 prints one block per container: uptime, restarts and exit causes, peak RAM,
 spill, fallbacks, disk bytes written and hit rate.
 
+The report's window is `[since, until)`: `--since` is tried as a positive
+duration first (there is no day unit; use `168h`) and otherwise as an RFC 3339
+time, `--until` is `now` or an RFC 3339 time, and a window whose start is not
+before its end is refused.
+
+Reading: every directory directly under `--log-dir` (links followed, files
+ignored) is one container, sorted by name; inside it `stats.jsonl` and every
+`events*.jsonl` are read as whole bytes split at `\n`, a last line without a
+newline like any other. A malformed line is not UTF-8, not JSON, has a field the
+report reads absent or of another type, or is empty; it is counted for the whole
+file whatever the window. Unknown events and extra fields are fine. An
+unreadable directory or file fails with its path, and a directory with no
+container directory under it fails with `no container directory in <dir>`.
+
+Stats lines are grouped by `run_started` and sorted by `t` within each run.
+Counters start at zero with every run, so a run adds what each counter grew by
+between its last line before the window and its last line inside it; without a
+line before the window there is no baseline to subtract. Uptime is the union of
+`[t - uptime_seconds, t]` from every `daemon_exit` and `[run_started, t]` from
+every stats line, using lines and events outside the window too and cut to the
+window; a daemon still running counts to its last stats line, at most one stats
+interval short. Restarts count `daemon_restart` events in the window and exits
+count `daemon_exit` events by cause, clean stops included. The event counts in
+the window are `hard_cap_reached`, `spill_start` episodes, `idle_shrink`,
+`worktree_drop`, `daemon_start_failed` and `fallback` by reason. Peak RAM is
+per run the last `ram_peak_bytes` when it grew inside the window, otherwise the
+largest `ram_bytes` inside it when the peak may be older than the window; the
+row shows the largest run and the caps of the last line read, or `no stats`
+when the window has none. Time over the soft cap is the growth of
+`ram_over_soft_seconds`.
+
 ## Pruned options
 
 The first version keeps the smallest design that the measurements support:
