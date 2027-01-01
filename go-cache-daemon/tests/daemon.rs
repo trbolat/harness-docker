@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use go_cache_daemon::store::OutputId;
 use go_cache_daemon::wire::{CallError, Conn, Op, Request};
 use support::{
-    BINARY, Daemon, Scratch, close, connect, connect_from, events_named, get, hello, log_events, older_client_turn, put,
+    BINARY, Daemon, Scratch, close, command_line, connect, connect_from, daemon_flags_with, events_named, get, hello,
+    log_events, older_client_turn, put, wait_until,
 };
 
 #[test]
@@ -341,6 +342,56 @@ fn a_restart_holds_disk_cleanup_while_an_older_client_is_alive() {
         std::thread::sleep(Duration::from_millis(50));
     }
     daemon.shutdown();
+}
+
+#[test]
+fn an_accept_error_flushes_before_the_daemon_exits() {
+    let scratch = Scratch::new();
+    let flags = daemon_flags_with(&scratch, &[("flush-on-shutdown", "true")]);
+    let log = scratch.path("daemon.log");
+    let mut child = Command::new("bash")
+        .args(["-c", "ulimit -n 30; exec \"$0\" \"$@\"", BINARY])
+        .args(command_line("daemon", &flags))
+        .stderr(Stdio::from(std::fs::File::create(&log).unwrap()))
+        .spawn()
+        .unwrap();
+    wait_until("the socket", Duration::from_secs(5), || Path::new(&scratch.socket()).exists());
+    let session = connect(&scratch);
+    put(&session, 1, b"abcd");
+    close(&session);
+
+    let mut held = Vec::new();
+    for _ in 0..40 {
+        if let Ok(mut stream) = UnixStream::connect(scratch.socket()) {
+            let _ = stream.write_all(hello().encode().as_bytes());
+            held.push(stream);
+        }
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    drop(held);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("daemon still running: {}", std::fs::read_to_string(&log).unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(1), "{}", std::fs::read_to_string(&log).unwrap());
+    let body = scratch.0.join("disk/o").join(OutputId([1; 32]).to_string());
+    assert_eq!(std::fs::read(&body).unwrap(), b"abcd", "the daemon exited without flushing");
+    let exits: Vec<_> = events_named(Path::new(&scratch.path("log")), "exit")
+        .into_iter()
+        .filter(|e| e.string("src").unwrap() == "daemon")
+        .collect();
+    assert_eq!(exits.len(), 1, "{}", std::fs::read_to_string(&log).unwrap());
+    assert_eq!(exits[0].int("flushed_entries").unwrap(), 1);
+    assert!(exits[0].int("flushed_bytes").unwrap() >= 4);
 }
 
 #[test]

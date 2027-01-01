@@ -144,21 +144,16 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     };
     eprintln!("serving on {}: {:?}", config.socket.display(), daemon.flags);
 
-    match stopped.recv() {
-        Ok(Stop::Requested) => {}
-        Ok(Stop::AcceptFailed(error)) => {
-            for thread in housekeeping {
-                thread.stop();
-            }
-            trimming.stop(&daemon);
-            recording.stop();
-            return Err(format!("accept: {error}"));
+    let accept_error = match stopped.recv() {
+        Ok(Stop::Requested) => {
+            // A blocked accept is only woken by a connection.
+            closing.store(true, Ordering::SeqCst);
+            UnixStream::connect(&config.socket).map_err(|e| format!("stop listening: {e}"))?;
+            None
         }
+        Ok(Stop::AcceptFailed(error)) => Some(error),
         Err(error) => return Err(format!("wait for a stop: {error}")),
-    }
-    // A blocked accept is only woken by a connection.
-    closing.store(true, Ordering::SeqCst);
-    UnixStream::connect(&config.socket).map_err(|e| format!("stop listening: {e}"))?;
+    };
     accepting.join().map_err(|_| "the accepting thread panicked".to_owned())?;
     drop(socket_file);
 
@@ -176,7 +171,10 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     // The last sample is the only one that shows what the flush wrote.
     daemon.record_stats();
     daemon.record_exit(flushed);
-    Ok(())
+    match accept_error {
+        Some(error) => Err(format!("accept: {error}")),
+        None => Ok(()),
+    }
 }
 
 /// Takes the socket over from a daemon that died without removing it.
