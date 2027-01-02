@@ -401,6 +401,62 @@ fn a_released_body_stays_on_disk_while_the_cleanup_is_held() {
 }
 
 #[test]
+fn a_failed_orphan_scan_keeps_disk_cleanup_held_until_it_succeeds() {
+    let _turn = older_client_turn();
+    let scratch = Scratch::new();
+    let log = scratch.path("log");
+    let first = Daemon::start(&scratch, &[("flush-on-shutdown", "true")]);
+    let session = connect(&scratch);
+    put(&session, 1, b"abcd");
+    close(&session);
+    first.shutdown();
+
+    let holding = UnixListener::bind(scratch.path("hold.sock")).unwrap();
+    let mut client = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.path("hold.sock"),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "5s",
+            "--log-dir",
+            &log,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _stdin = client.stdin.take().unwrap();
+    let (_held, _) = holding.accept().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+
+    let daemon = Daemon::start(&scratch, &[("disk-max", "1")]);
+    assert_eq!(daemon.counter("disk_entries"), 1, "{}", daemon.log());
+    let body_dir = scratch.0.join("disk/o");
+    let saved = scratch.0.join("disk/o-saved");
+    std::fs::rename(&body_dir, &saved).unwrap();
+    std::fs::write(&body_dir, b"not a directory").unwrap();
+    client.kill().unwrap();
+    client.wait().unwrap();
+    wait_until("the failed orphan scan", Duration::from_secs(15), || {
+        daemon.log().contains("remove unreferenced disk bodies")
+    });
+    assert_eq!(daemon.counter("disk_entries"), 1, "cleanup hold cleared before the scan succeeded: {}", daemon.log());
+
+    std::fs::remove_file(&body_dir).unwrap();
+    std::fs::rename(&saved, &body_dir).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while daemon.counter("disk_entries") != 0 {
+        assert!(Instant::now() < deadline, "the retry did not finish disk cleanup: {}", daemon.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    daemon.shutdown();
+}
+
+#[test]
 fn an_accept_error_flushes_before_the_daemon_exits() {
     let scratch = Scratch::new();
     let flags = daemon_flags_with(&scratch, &[("flush-on-shutdown", "true")]);

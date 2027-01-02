@@ -143,10 +143,11 @@ impl Locked<'_> {
                 return;
             }
         }
-        self.disk_cleanup_held = false;
         if let Err(error) = self.remove_unreferenced_bodies() {
             eprintln!("remove unreferenced disk bodies: {error}");
+            return;
         }
+        self.disk_cleanup_held = false;
         self.trim_disk();
     }
 

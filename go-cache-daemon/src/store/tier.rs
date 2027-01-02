@@ -1,5 +1,5 @@
 use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use super::state::Entry;
@@ -112,11 +112,21 @@ impl Tier {
         Ok((path, data.len() as i64))
     }
 
-    /// Appends one action line with one write. Returns the bytes written.
+    /// Appends one action line with one write, ending a partial line left by a
+    /// failed append first. Returns the bytes written.
     pub fn append_log(&self, path: &Path, action: ActionId) -> io::Result<i64> {
-        let line = format!("{action}\n");
+        let mut file = OpenOptions::new().read(true).append(true).open(path)?;
+        let len = file.metadata()?.len();
+        let partial_line = if len == 0 {
+            false
+        } else {
+            file.seek(SeekFrom::Start(len - 1))?;
+            let mut last = [0u8; 1];
+            file.read_exact(&mut last)?;
+            last[0] != b'\n'
+        };
+        let line = if partial_line { format!("\n{action}\n") } else { format!("{action}\n") };
         let bytes = line.as_bytes();
-        let mut file = OpenOptions::new().append(true).open(path)?;
         loop {
             match file.write(bytes) {
                 Ok(written) if written == bytes.len() => return Ok(bytes.len() as i64),

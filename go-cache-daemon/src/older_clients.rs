@@ -60,13 +60,19 @@ impl OlderClients {
     }
 }
 
-/// None for a process that is not this binary running `client`; Some for its
-/// start ticks, which may be unreadable.
+/// None for a process whose executable is not this binary or whose command
+/// line shows it is not a client; Some for its start ticks, which may be
+/// unreadable. An unreadable command line is Some(Err), so it counts as a
+/// client.
 fn client_start(proc_root: &Path, pid: u32, own_exe: &Path) -> io::Result<Option<io::Result<u64>>> {
     if std::fs::read_link(proc_root.join(format!("{pid}/exe")))? != own_exe {
         return Ok(None);
     }
-    let cmdline = std::fs::read(proc_root.join(format!("{pid}/cmdline")))?;
+    let cmdline = match std::fs::read(proc_root.join(format!("{pid}/cmdline"))) {
+        Ok(cmdline) => cmdline,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Ok(Some(Err(error))),
+    };
     let mut args = cmdline.split(|&byte| byte == 0);
     args.next();
     if args.next() != Some(b"client".as_slice()) {
@@ -131,6 +137,21 @@ mod tests {
 
         std::fs::remove_dir(root.join("123/stat")).unwrap();
         assert!(!older.any_alive().unwrap(), "a process that no longer exists counted as alive");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_cmdline_counts_as_an_older_client() {
+        let root = std::env::temp_dir().join(format!("older-clients-cmdline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        fake_proc(&root);
+        std::fs::write(root.join("123/stat"), stat_line(150)).unwrap();
+        let older = OlderClients::in_proc(&root).unwrap();
+        assert!(!older.any_alive().unwrap(), "a newer client counted as older");
+
+        std::fs::remove_file(root.join("123/cmdline")).unwrap();
+        std::fs::create_dir(root.join("123/cmdline")).unwrap();
+        assert!(older.any_alive().unwrap(), "an unreadable cmdline was not counted as alive");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

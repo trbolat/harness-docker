@@ -1,5 +1,6 @@
 mod support;
 
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -821,6 +822,47 @@ fn a_failed_metadata_write_is_not_counted_as_flushed() {
     let second = open(&scratch, settings);
 
     assert_eq!(get(&second, "x"), Some(body("x", 60)));
+}
+
+#[test]
+fn a_flush_records_an_on_disk_body_whose_metadata_write_failed() {
+    let scratch = Scratch::new();
+    let settings = Settings { ram_max: 0, ..DEFAULTS };
+    let first = open(&scratch, settings.clone());
+    let meta_dir = scratch.0.join("disk/a");
+    std::fs::set_permissions(&meta_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    put_released(&first, "x", &body("x", 60));
+    std::fs::set_permissions(&meta_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(std::fs::read_dir(&meta_dir).unwrap().count(), 0);
+
+    let moves = first.flush();
+
+    assert_eq!(moves.entries_written, 1, "the flush skipped the unrecorded on-disk body");
+    drop(first);
+    let second = open(&scratch, settings);
+    assert_eq!(get(&second, "x"), Some(body("x", 60)));
+}
+
+#[test]
+fn an_append_after_a_partial_log_line_ends_it_first() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, Settings { ram_max: 0, ..DEFAULTS });
+    let first = store.new_lease("/w");
+    put(&store, &first, "a", &body("a", 60));
+    store.release(&first);
+    let log_path = std::fs::read_dir(scratch.0.join("disk/w")).unwrap().next().unwrap().unwrap().path();
+    {
+        let mut log = std::fs::OpenOptions::new().append(true).open(&log_path).unwrap();
+        log.write_all(b"abcd").unwrap();
+    }
+    let second = store.new_lease("/w");
+    put(&store, &second, "b", &body("b", 60));
+    store.release(&second);
+
+    let content = std::fs::read_to_string(&log_path).unwrap();
+    let b_line = action("b").to_string();
+    assert!(content.lines().any(|line| line == b_line), "append joined the partial line: {content:?}");
+    assert!(content.ends_with(&format!("{b_line}\n")), "{content:?}");
 }
 
 #[test]

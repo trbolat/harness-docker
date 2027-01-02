@@ -66,7 +66,14 @@ impl Locked<'_> {
 
     fn flush_output(&mut self, id: OutputId) {
         let Some(output) = self.outputs.get(&id) else { return };
-        if !output.in_ram || output.on_disk || output.writing_back {
+        if output.writing_back {
+            return;
+        }
+        if output.on_disk {
+            self.record_unrecorded(id);
+            return;
+        }
+        if !output.in_ram {
             return;
         }
         // An empty body goes the way it does during a build, which keeps it out
@@ -80,6 +87,18 @@ impl Locked<'_> {
         }
         if self.any_admitted(id) {
             self.write_back(id);
+        }
+    }
+
+    fn record_unrecorded(&mut self, id: OutputId) {
+        if !self.any_admitted(id) {
+            return;
+        }
+        for action in self.actions_of(id) {
+            let unrecorded = self.entries.get(&action).is_some_and(|entry| !entry.recorded);
+            if unrecorded && self.write_meta(action) {
+                self.counters.admitted_to_disk += 1;
+            }
         }
     }
 }
