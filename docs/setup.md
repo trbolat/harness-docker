@@ -371,8 +371,9 @@ a put. Its size is the RAM hard cap plus 2 GB (**8 GB by default per
 container**) and it is mounted `noexec`, because nothing below it is executed.
 The RAM tier can grow to **6 GB by default per container** (hard cap). Above
 the soft cap (4 GB by default) the daemon evicts least recently used entries;
-files a running `go` command still holds can take it over the soft cap, and
-once the hard cap is reached new bodies spill to disk instead. Bytes held in
+files a running `go` command still holds, and those a `go list -export` handed
+to a program that is still running, can take it over the soft cap, and once the
+hard cap is reached new bodies spill to disk instead. Bytes held in
 the RAM directories of older runs count as used RAM against both caps until
 those clients end and the directories are removed. After 30 minutes without a
 client the daemon shrinks the RAM tier back to empty. Every container runs its

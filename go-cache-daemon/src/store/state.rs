@@ -32,8 +32,8 @@ pub(super) struct Output {
     pub in_ram: bool,
     pub on_disk: bool,
     pub disk_size: i64,
-    /// The open connections that were handed this output; the go command may
-    /// read its file until the connection ends.
+    /// The leases that hold this output; its file may be read until the last of
+    /// them is released.
     pub pins: u32,
     pub last_use: u64,
     pub writing_back: bool,

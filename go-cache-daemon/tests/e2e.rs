@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use support::{
     BINARY, Daemon, SIGKILL, SIGTERM, Scratch, Supervisor, command_line, daemon_flags, events_named, log_events,
-    scratch_root, send_signal,
+    scratch_root, send_signal, wait_until,
 };
 
 /// The warning a client prints once when it builds without the daemon.
@@ -615,4 +615,84 @@ fn a_full_ram_directory_logs_a_ram_dir_write_failed_fallback() {
     assert_eq!(fallbacks[0].string("op").unwrap(), "put");
     let stored = PathBuf::from(reply.string("DiskPath").unwrap());
     assert_eq!(std::fs::read(stored).unwrap(), b"hello");
+}
+
+/// A program that runs `go list -export` twice, prints the files and then
+/// stays until it is told to exit. The first run puts them, the second one gets
+/// them.
+struct ExportReader {
+    program: std::process::Child,
+    files: Vec<PathBuf>,
+}
+
+impl ExportReader {
+    fn start(scratch: &Scratch) -> ExportReader {
+        const LIST: &str = "go list -export -deps -f '{{.Export}}' encoding/json";
+        let mut program = Command::new("sh")
+            .args(["-c", &format!("{LIST}; {LIST}; echo listed; read -r _")])
+            .current_dir(&fixture().module)
+            .env("PWD", &fixture().module)
+            .env("GOCACHE", scratch.path("gocache"))
+            .env("GOCACHEPROG", client_program(BINARY, scratch))
+            .env("GOFLAGS", "")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let printed = BufReader::new(program.stdout.take().unwrap()).lines().map(Result::unwrap);
+        let files = printed.take_while(|line| line != "listed").filter(|line| !line.is_empty()).map(PathBuf::from);
+        let files = files.collect();
+        ExportReader { program, files }
+    }
+
+    fn missing_files(&self) -> usize {
+        self.files.iter().filter(|file| !file.exists()).count()
+    }
+
+    fn exit(mut self) {
+        drop(self.program.stdin.take());
+        self.program.wait().unwrap();
+    }
+}
+
+#[test]
+fn the_files_of_go_list_export_stay_until_its_caller_exits() {
+    let _turn = take_turn();
+    const SOFT_CAP: i64 = 1 << 20;
+    let scratch = Scratch::new();
+    let daemon = Daemon::start(&scratch, &[("ram-max", "1MB"), ("ram-hard-max", "150MB")]);
+
+    let reader = ExportReader::start(&scratch);
+
+    wait_until("the go list commands ended", Duration::from_secs(30), || daemon.counter("clients_live") == 0);
+    wait_until("the unpinned files were trimmed under the soft cap", Duration::from_secs(30), || {
+        let stats = daemon.stats();
+        stats.int("ram_bytes").unwrap() - stats.int("pinned_bytes").unwrap() <= SOFT_CAP
+    });
+    assert!(reader.files.len() > 20, "{:?}", reader.files);
+    assert_eq!(reader.missing_files(), 0, "of {}", reader.files.len());
+
+    reader.exit();
+
+    wait_until("the released files were trimmed", Duration::from_secs(30), || {
+        daemon.counter("pinned_bytes") == 0 && daemon.counter("ram_bytes") <= SOFT_CAP
+    });
+    daemon.shutdown();
+}
+
+#[test]
+fn a_new_idle_period_starts_when_the_caller_of_go_list_export_exits() {
+    let _turn = take_turn();
+    let scratch = Scratch::new();
+    let daemon = Daemon::start(&scratch, &[("idle-shrink", "1s")]);
+    let reader = ExportReader::start(&scratch);
+    wait_until("an idle shrink", Duration::from_secs(30), || {
+        !events_named(Path::new(&scratch.path("log")), "idle_shrink").is_empty()
+    });
+    assert_eq!(reader.missing_files(), 0, "of {}", reader.files.len());
+
+    reader.exit();
+
+    wait_until("the released files are emptied from RAM", Duration::from_secs(30), || daemon.counter("ram_bytes") == 0);
+    daemon.shutdown();
 }

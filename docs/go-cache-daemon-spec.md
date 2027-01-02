@@ -115,7 +115,8 @@ when either is off.
 The idle shrink is the safety valve for the RAM cost: a container with no `go`
 command for 30 minutes gives the RAM tier back to the tmpfs without losing its
 disk tier. The idle period counts only time the machine is awake (a monotonic
-clock that stops while a host sleeps).
+clock that stops while a host sleeps), and it starts again when the files of an
+exited caller of `go list -export` are released.
 
 ### RAM tier of a run
 
@@ -141,6 +142,17 @@ starts with an empty RAM tier, while the bytes held in stale run directories
 count as used RAM against both caps of the new run, measured at start and on
 every 10 s pass, so new bodies spill to disk before the tmpfs fills; the count
 is gone once the directories are removed.
+
+### Files of `go list -export`
+
+A program that runs `go list -export` reads the printed files after `go list`
+has ended. When such a client says hello, the daemon reads `/proc` for the go
+command that started it and for that command's parent, the caller. When the
+client ends, its pins pass to the caller and stay until that process exits,
+which the daemon checks every 10 s by process ID and start time. Held files
+follow the rules of pinned files: no trim, idle shrink or worktree drop removes
+them, and at the hard cap new bodies go to disk instead. When the caller cannot
+be found, the command is served without this protection.
 
 ### Disk tier
 
@@ -306,7 +318,8 @@ Unix nanoseconds times:
   `connections`, `connections_total`, `rpc_errors`. `disk_bytes_written` is the
   file content the daemon wrote; `kernel_write_bytes` is `write_bytes` from
   `/proc/self/io`, what the block layer was charged including per-file
-  overhead, and is the figure to compare when judging SSD writes.
+  overhead, and is the figure to compare when judging SSD writes. `pinned_bytes`
+  includes the RAM bytes of the files held for callers of `go list -export`.
 - `events*.jsonl`: state changes, one whole JSON line per `write` on an
   `O_APPEND` file. Every line starts with the envelope `t`, `src` (`daemon`,
   `client` or `supervisor`), `pid`, `event`, followed by the event's fields:
@@ -384,8 +397,8 @@ The first version keeps the smallest design that the measurements support:
 - **Drop only on worktree removal.** The entries of a removed worktree that no
   other worktree uses are deleted; there is no demotion mode.
 - **No compression.** Entries are stored as Go hands them over.
-- **No pin lifetime.** A file is held only while a client uses it; there is no
-  separate pin lease or expiry.
+- **No pin lifetime.** A file is held only while a client, or the caller of a
+  `go list -export`, runs; there is no expiry.
 - **No trace.** There is no per-request tracing; the stats and events logs and
   the report are the observability.
 
@@ -395,11 +408,13 @@ The first version keeps the smallest design that the measurements support:
   in the protocol, a failed put fails the `go` command). The client RPC timeout
   and fallback directory are what keep builds working when the daemon hangs or
   dies; a build then continues uncached rather than failing.
-- Paths handed out by `go list -export` are unprotected once the `go` command
-  that printed them exits: its client held them only for its own lifetime, so
-  a trim, idle shrink or restart may remove them. A tool that reads export
-  data after `go list` exits must run through `go tool`, or with
-  `GOCACHEPROG` unset.
+- Files printed by `go list -export` are held for the process that started `go
+  list`, and only for it: not across a daemon restart, not when that `go list`
+  ran without the daemon, not when the flag comes from `GOFLAGS`, and not after
+  a shell or wrapper that started it has exited, such as the subshell of
+  `$(go list -export ... | sort)`. Files printed by `go list -compiled` without
+  `-export` are not held. A long-lived caller keeps its files, up to the RAM
+  hard cap and beyond the disk cap, until it exits.
 - Empty outputs and metadata files are outside the disk cap: only non-empty
   bodies count toward `GO_CACHE_DAEMON_DISK_MAX`, so many empty outputs can
   accumulate metadata past the cap.

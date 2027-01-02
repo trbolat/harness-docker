@@ -1,8 +1,10 @@
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Instant;
 
 use super::Daemon;
+use super::caller::Caller;
 use super::stats::Activity;
 use crate::files;
 use crate::metrics::Histogram;
@@ -14,12 +16,16 @@ use crate::wire::{Hello, Op, Request, Response};
 pub(super) struct Session {
     pub hello: Hello,
     pub lease: Lease,
+    /// The program that reads the files of this `go list -export` once it has
+    /// ended; None for every other go command.
+    pub export_caller: Option<Caller>,
 }
 
 type ActivityHistogram = fn(&mut Activity) -> &mut Histogram;
 
 impl Daemon {
     pub fn begin_session(&self, hello: Hello) -> Result<Session, String> {
+        let export_caller = find_export_caller(hello.pid);
         let mut sessions = self.sessions.lock().unwrap();
         if sessions.stopping {
             return Err("the daemon is stopping".into());
@@ -29,12 +35,16 @@ impl Daemon {
         sessions.idle_since = None;
         *sessions.roots.entry(hello.worktree.clone()).or_default() += 1;
         let lease = self.store.new_lease(&hello.worktree);
-        Ok(Session { hello, lease })
+        Ok(Session { hello, lease, export_caller })
     }
 
-    /// Releases the pins and removes what the client left half written.
+    /// Releases the pins, or leaves them to the caller of a `go list -export`,
+    /// and removes what the client left half written.
     pub fn end_session(&self, session: &Session) {
-        self.store.release(&session.lease);
+        match session.export_caller {
+            Some(caller) => self.export_leases.keep(&self.store, caller, session),
+            None => self.store.release(&session.lease),
+        }
         self.remove_left_behind(session.hello.pid);
         let mut sessions = self.sessions.lock().unwrap();
         sessions.activity.clients_live -= 1;
@@ -98,5 +108,17 @@ impl Daemon {
         let tmp_path = (!request.tmp_path.is_empty()).then(|| request.tmp_path.as_ref());
         let path = self.store.put(&session.lease, action, output, request.size, tmp_path).map_err(|e| e.to_string())?;
         Ok(Response { disk_path: path, ..Default::default() })
+    }
+}
+
+/// A go command whose caller cannot be found is served without the protection.
+fn find_export_caller(client_pid: i64) -> Option<Caller> {
+    match Caller::of_go_list_export(Path::new("/proc"), client_pid) {
+        Ok(caller) => caller,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            eprintln!("find the caller of client {client_pid}: {error}");
+            None
+        }
     }
 }

@@ -1,9 +1,11 @@
 //! Serves one Store to many client processes over a unix socket.
 
 mod background;
+mod caller;
 mod connection;
 mod control;
 mod events;
+mod export_leases;
 mod fallback;
 mod idle;
 mod recording;
@@ -25,6 +27,7 @@ use std::time::{Duration, Instant};
 use crate::logs::{EventLog, LineFile, LogDir, Source};
 use crate::store::{self, Store};
 use background::Background;
+use export_leases::ExportLeases;
 use fallback::FallbackFiles;
 use stale::StaleRuns;
 use stats::Activity;
@@ -62,6 +65,7 @@ struct Daemon {
     flags: BTreeMap<String, String>,
     stop: mpsc::Sender<Stop>,
     sessions: Mutex<Sessions>,
+    export_leases: ExportLeases,
     session_ended: Condvar,
     trim_requests: mpsc::SyncSender<Trim>,
 }
@@ -72,8 +76,8 @@ struct Sessions {
     activity: Activity,
     /// The live connections of every worktree root a hello named.
     roots: HashMap<String, i64>,
-    /// When the last client closed; None while one is live or nobody has used
-    /// the daemon.
+    /// When the last client closed or the files of an exited caller were
+    /// released; None while a client is live or nobody has used the daemon.
     idle_since: Option<Instant>,
 }
 
@@ -121,6 +125,7 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
         flags: config.flags,
         stop: stop.clone(),
         sessions: Mutex::new(Sessions { roots: restored_roots, ..Sessions::default() }),
+        export_leases: ExportLeases::default(),
         session_ended: Condvar::new(),
         trim_requests,
     });

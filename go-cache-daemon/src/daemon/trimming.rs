@@ -1,8 +1,9 @@
 //! A release can leave the RAM tier over its soft cap. Bringing it back writes
 //! files to disk, which a go command waiting for its close to be answered must
-//! not pay for, so one thread does it after the reply. The same thread scans
-//! for stale RAM directories every 10 s, since it runs whether or not the
-//! worktree watcher is on.
+//! not pay for, so one thread does it after the reply. The same thread every
+//! 10 s releases the files held for callers of `go list -export` that have
+//! exited and scans for stale RAM directories, since it runs whether or not
+//! the worktree watcher is on.
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::Daemon;
 
-const STALE_SCAN_INTERVAL: Duration = Duration::from_secs(10);
+const PROCESS_SCAN_INTERVAL: Duration = Duration::from_secs(10);
 
 pub(super) enum Trim {
     Pass,
@@ -29,17 +30,18 @@ pub(super) struct Trimming(JoinHandle<()>);
 impl Trimming {
     pub fn start(daemon: Arc<Daemon>, requests: mpsc::Receiver<Trim>) -> Trimming {
         Trimming(thread::spawn(move || {
-            let mut next_stale_scan = Instant::now() + STALE_SCAN_INTERVAL;
+            let mut next_process_scan = Instant::now() + PROCESS_SCAN_INTERVAL;
             loop {
-                let wait = next_stale_scan.saturating_duration_since(Instant::now());
+                let wait = next_process_scan.saturating_duration_since(Instant::now());
                 match requests.recv_timeout(wait) {
                     Ok(Trim::Pass) => daemon.trim_ram(),
                     Ok(Trim::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                     Err(RecvTimeoutError::Timeout) => {}
                 }
-                if Instant::now() >= next_stale_scan {
+                if Instant::now() >= next_process_scan {
                     daemon.remove_stale_runs();
-                    next_stale_scan = Instant::now() + STALE_SCAN_INTERVAL;
+                    daemon.release_exited_export_callers();
+                    next_process_scan = Instant::now() + PROCESS_SCAN_INTERVAL;
                 }
             }
         }))

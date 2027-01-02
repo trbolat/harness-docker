@@ -155,6 +155,31 @@ fn held_files_go_over_the_soft_cap_and_spill_only_over_the_hard_cap() {
     assert_eq!(get(&store, "a"), Some(body("a", 60)), "the file trimmed after the release");
 }
 
+#[test]
+fn moved_pins_hold_the_files_until_the_lease_they_went_to_is_released() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, SOFT_CAPPED);
+    let (first, second, caller) = (store.new_lease("/w"), store.new_lease("/w"), store.new_lease("/w"));
+    let a = put(&store, &first, "a", &body("a", 60));
+    let b = put(&store, &first, "b", &body("b", 60));
+    store.get(&second, action("a")).unwrap().unwrap();
+
+    store.move_pins(&first, &caller);
+    store.move_pins(&second, &caller);
+    store.release(&first);
+    store.release(&second);
+    store.trim_ram();
+
+    assert!(Path::new(&a).exists() && Path::new(&b).exists());
+    assert_eq!(store.snapshot().pinned_bytes, 120);
+
+    store.release(&caller);
+    store.trim_ram();
+
+    let released = store.snapshot();
+    assert_eq!((released.pinned_bytes, released.ram_bytes), (0, 60));
+}
+
 // A body larger than the soft cap may stay only as long as it is held.
 #[test]
 fn a_trim_removes_a_released_body_larger_than_the_soft_cap() {

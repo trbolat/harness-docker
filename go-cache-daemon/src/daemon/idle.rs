@@ -1,4 +1,6 @@
-//! Empties the RAM tier once the daemon has had no client for a while.
+//! Empties the RAM tier once the daemon has had no client for a while. The
+//! release of the files held for an exited `go list -export` caller starts a
+//! new idle period while no client is connected.
 
 use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
