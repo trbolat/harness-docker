@@ -336,11 +336,15 @@ else
 fi
 
 # The command keeps the default dispositions of SIGINT and SIGQUIT.
-sigign=$(run_lifecycle bash -c 'grep ^SigIgn: /proc/self/status' | awk '{print $2}')
-if [[ -n "$sigign" ]] && (((16#$sigign & 6) == 0)); then
-  ok "lifecycle: the command does not ignore SIGINT or SIGQUIT"
+if [[ -d /proc/self ]]; then
+  sigign=$(run_lifecycle bash -c 'grep ^SigIgn: /proc/self/status' | awk '{print $2}')
+  if [[ -n "$sigign" ]] && (((16#$sigign & 6) == 0)); then
+    ok "lifecycle: the command does not ignore SIGINT or SIGQUIT"
+  else
+    fail "lifecycle: the command does not ignore SIGINT or SIGQUIT (SigIgn: ${sigign:-missing})"
+  fi
 else
-  fail "lifecycle: the command does not ignore SIGINT or SIGQUIT (SigIgn: ${sigign:-missing})"
+  echo "SKIP: no /proc/self on this host"
 fi
 
 # The entrypoint wires the hook in right after the trim hook and ahead of its

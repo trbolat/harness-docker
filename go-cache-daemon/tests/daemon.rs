@@ -20,10 +20,16 @@ use support::{
 #[test]
 fn the_stats_answer_carries_the_kernel_write_bytes() {
     let scratch = Scratch::new();
-    let daemon = Daemon::start(&scratch, &[]);
-    let stats = daemon.stats();
-    let kernel_write_bytes = stats.field("kernel_write_bytes").expect("kernel_write_bytes in the stats answer");
-    assert!(kernel_write_bytes.int("kernel_write_bytes").unwrap() >= 0);
+    // The kernel charges storage writes, so the disk tier must not sit on the tmpfs /tmp.
+    let disk = Scratch::under(Path::new(env!("CARGO_TARGET_TMPDIR")));
+    let disk_dir = disk.path("disk");
+    let daemon = Daemon::start(&scratch, &[("ram-max", "1"), ("ram-hard-max", "1"), ("disk-dir", &disk_dir)]);
+    let before = daemon.stats().int("kernel_write_bytes").expect("kernel_write_bytes in the stats answer");
+    let session = connect(&scratch);
+    put(&session, 1, b"kernel write bytes");
+    close(&session);
+    let after = daemon.stats().int("kernel_write_bytes").expect("kernel_write_bytes in the stats answer");
+    assert!(after > before, "{after} bytes written after {before}");
     daemon.shutdown();
 }
 
