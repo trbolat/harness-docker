@@ -621,6 +621,34 @@ fn a_hit_does_not_hand_out_a_damaged_disk_file() {
 }
 
 #[test]
+fn a_hit_does_not_hand_out_a_missing_or_short_ram_file_and_counts_no_hit() {
+    for damage in ["missing", "short"] {
+        let scratch = Scratch::new();
+        let store = open(&scratch, DEFAULTS);
+        let lease = store.new_lease("/w");
+        let path = put(&store, &lease, "x", &body("x", 60));
+        assert!(Path::new(&path).starts_with(scratch.0.join("ram")), "{path}");
+        if damage == "missing" {
+            std::fs::remove_file(&path).unwrap();
+        } else {
+            std::fs::write(&path, b"x").unwrap();
+        }
+
+        let result = store.get(&lease, action("x"));
+
+        assert!(!matches!(result, Ok(Some(_))), "{damage} RAM body was a hit");
+        let snapshot = store.snapshot();
+        assert_eq!(
+            (snapshot.counters.hits_ram, snapshot.counters.hits_disk),
+            (0, 0),
+            "{damage}: a bad path counted as a hit"
+        );
+        assert!(store.get(&lease, action("x")).unwrap().is_none(), "{damage}: the damaged entry stayed indexed");
+        store.release(&lease);
+    }
+}
+
+#[test]
 fn a_put_replaces_a_missing_ram_body() {
     let scratch = Scratch::new();
     let store = open(&scratch, DEFAULTS);

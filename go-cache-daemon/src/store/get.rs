@@ -33,21 +33,21 @@ impl Locked<'_> {
         let (size, in_ram) = (output.size, output.in_ram);
         self.pin(lease, id);
         self.touch(id);
-        if in_ram {
-            self.counters.hits_ram += 1;
-        } else {
-            self.counters.hits_disk += 1;
-        }
         let path = match self.readable_output_path(id, self.store.config.promote_on_disk_hit) {
             Ok(path) => path,
             Err(error) => {
-                // An unreadable disk file must not fail every later get as well.
+                // An unreadable file must not fail every later get as well.
                 if self.is_indexed(action, serial) {
                     self.detach(action);
                 }
                 return Err(error);
             }
         };
+        if in_ram {
+            self.counters.hits_ram += 1;
+        } else {
+            self.counters.hits_disk += 1;
+        }
         self.admit_empty(action, serial);
         self.requeue(id);
         self.trim_disk();
