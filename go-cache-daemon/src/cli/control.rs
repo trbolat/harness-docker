@@ -26,15 +26,15 @@ pub(super) fn stats(args: &[String]) -> Result<(), Failure> {
     print_result(&conn, Request { op: Op::Stats, ..Default::default() })
 }
 
-pub(super) fn hint(args: &[String]) -> Result<(), Failure> {
-    let (conn, flags) = dial("hint", args)?;
+pub(super) fn worktree_drop(args: &[String]) -> Result<(), Failure> {
+    let (conn, flags) = dial("worktree-drop", args)?;
     match flags.args() {
         [command, root] if command == "forget-worktree" && Path::new(root).is_absolute() => {
             let root = crate::files::path_text(&crate::os::clean(Path::new(root)))?;
             print_result(&conn, Request { op: Op::ForgetWorktree, root, ..Default::default() })
         }
         _ => Err(Failure::Failed(
-            "usage: go-cache-daemon hint --socket <path> forget-worktree <absolute worktree root>".into(),
+            "usage: go-cache-daemon worktree-drop --socket <path> forget-worktree <absolute worktree root>".into(),
         )),
     }
 }

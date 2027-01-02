@@ -54,7 +54,7 @@ impl Locked<'_> {
         Ok(Some(Hit { output: id, size, put_time, path: files::path_text(&path).map_err(io::Error::other)? }))
     }
 
-    /// Keeps the recorded worktrees current, so the hint still knows who uses
+    /// Keeps the recorded worktrees current, so a worktree drop still knows who uses
     /// the entry after a restart.
     pub(super) fn join_worktree(&mut self, action: ActionId, worktree: &str) {
         let Some(entry) = self.entries.get(&action) else { return };

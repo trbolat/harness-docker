@@ -5,7 +5,6 @@ mod evict;
 mod flush;
 mod get;
 mod hardcap;
-mod hint;
 mod lease;
 mod output_path;
 mod put;
@@ -17,6 +16,7 @@ mod softcap;
 mod state;
 mod tier;
 mod types;
+mod worktree_drop;
 mod worktrees;
 
 use std::io;
@@ -27,10 +27,10 @@ use std::time::Duration;
 pub use flush::TierMoves;
 pub use get::Hit;
 pub use hardcap::{StoreEvent, StoreEventKind};
-pub use hint::HintResult;
 pub use lease::Lease;
 pub use snapshot::{Counters, Snapshot};
 pub use types::{ActionId, OutputId};
+pub use worktree_drop::WorktreeDrop;
 
 use crate::older_clients::OlderClients;
 use crate::policy::AdmissionLimit;

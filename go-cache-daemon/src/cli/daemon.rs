@@ -1,4 +1,5 @@
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{Failure, FlagSet, Kind};
@@ -39,7 +40,18 @@ pub(super) fn config_from(args: &[String]) -> Result<Config, Failure> {
     let stats_interval = flags.positive_duration("stats-interval")?;
     let idle_shrink = flags.positive_duration("idle-shrink")?;
     let mut errors = Vec::new();
-    let store = store_config(&mut flags, &mut errors);
+    let ram_dir = collect_error(make_path_flag_absolute(&mut flags, "ram-dir"), &mut errors);
+    let disk_dir = collect_error(make_path_flag_absolute(&mut flags, "disk-dir"), &mut errors);
+    let store = match (ram_dir, disk_dir) {
+        (Some(ram_dir), Some(disk_dir)) => match store_config(&flags, ram_dir, disk_dir) {
+            Ok(store) => Some(store),
+            Err(mut store_errors) => {
+                errors.append(&mut store_errors);
+                None
+            }
+        },
+        _ => None,
+    };
     let watch_worktrees =
         collect_error(duration_or_none("watch-worktrees", flags.text("watch-worktrees")), &mut errors);
     let fallback_dir = collect_error(make_path_flag_absolute(&mut flags, "fallback-dir"), &mut errors);
@@ -65,21 +77,24 @@ pub(super) fn config_from(args: &[String]) -> Result<Config, Failure> {
     Ok(config)
 }
 
-/// None when a value is invalid, each of which is added to `errors`.
-fn store_config(flags: &mut FlagSet, errors: &mut Vec<String>) -> Option<store::Config> {
-    let ram_max = collect_error(bytesize::parse(flags.text("ram-max")), errors);
-    let ram_hard_max = collect_error(bytesize::parse(flags.text("ram-hard-max")), errors);
-    let disk_max = collect_error(bytesize::parse(flags.text("disk-max")), errors);
-    let admission = collect_error(AdmissionLimit::parse(flags.text("admit")), errors);
-    let ram_dir = collect_error(make_path_flag_absolute(flags, "ram-dir"), errors);
-    let disk_dir = collect_error(make_path_flag_absolute(flags, "disk-dir"), errors);
-    Some(store::Config {
-        ram_dir: ram_dir?,
-        disk_dir: disk_dir?,
-        ram_max: ram_max?,
-        ram_hard_max: ram_hard_max?,
-        disk_max: disk_max?,
-        admission: admission?,
+fn store_config(flags: &FlagSet, ram_dir: PathBuf, disk_dir: PathBuf) -> Result<store::Config, Vec<String>> {
+    let mut errors = Vec::new();
+    let ram_max = collect_error(bytesize::parse(flags.text("ram-max")), &mut errors);
+    let ram_hard_max = collect_error(bytesize::parse(flags.text("ram-hard-max")), &mut errors);
+    let disk_max = collect_error(bytesize::parse(flags.text("disk-max")), &mut errors);
+    let admission = collect_error(AdmissionLimit::parse(flags.text("admit")), &mut errors);
+    let (Some(ram_max), Some(ram_hard_max), Some(disk_max), Some(admission)) =
+        (ram_max, ram_hard_max, disk_max, admission)
+    else {
+        return Err(errors);
+    };
+    Ok(store::Config {
+        ram_dir,
+        disk_dir,
+        ram_max,
+        ram_hard_max,
+        disk_max,
+        admission,
         promote_on_disk_hit: flags.boolean("promote-on-disk-hit"),
         inject_write_back_delay: injected_delay(flags, "inject-write-back-delay"),
     })

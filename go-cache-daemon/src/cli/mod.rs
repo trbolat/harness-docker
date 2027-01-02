@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use flags::{FlagSet, Kind};
 
-const USAGE: &str = "usage: go-cache-daemon daemon|client|supervise|report|stats|hint|shutdown [flags]";
+const USAGE: &str = "usage: go-cache-daemon daemon|client|supervise|report|stats|worktree-drop|shutdown [flags]";
 
 enum Failure {
     /// Help was asked for and has been printed.
@@ -60,7 +60,7 @@ fn dispatch(args: &[String]) -> Result<(), Failure> {
         }
         "report" => report::run(args),
         "stats" => control::stats(args),
-        "hint" => control::hint(args),
+        "worktree-drop" => control::worktree_drop(args),
         "shutdown" => control::shutdown(args),
         _ => Err(Failure::Failed(format!("unknown subcommand {name:?}; {USAGE}"))),
     }

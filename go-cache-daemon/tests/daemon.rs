@@ -137,7 +137,8 @@ fn the_watcher_forgets_a_removed_worktree_once_nobody_is_in_it() {
     let (dead, live) = (scratch.path("dead"), scratch.path("live"));
     std::fs::create_dir(&dead).unwrap();
     std::fs::create_dir(&live).unwrap();
-    let watched = || ["watch_removed_worktrees", "hint_dropped", "hint_kept_shared"].map(|name| daemon.counter(name));
+    let watched =
+        || ["watch_removed_worktrees", "worktree_dropped", "worktree_kept_shared"].map(|name| daemon.counter(name));
     let first = connect_from(&scratch, &dead);
     put(&first, 1, b"dead only");
     put(&first, 2, b"shared");
@@ -705,7 +706,7 @@ fn a_refused_hello_logs_no_fallback_event() {
 }
 
 #[test]
-fn hint_reports_a_failed_worktree_log_removal_and_exits_non_zero() {
+fn worktree_drop_reports_a_failed_worktree_log_removal_and_exits_non_zero() {
     let scratch = Scratch::new();
     let daemon = Daemon::start(&scratch, &[("ram-max", "1"), ("ram-hard-max", "1")]);
     let root = scratch.path("dead");
@@ -717,14 +718,18 @@ fn hint_reports_a_failed_worktree_log_removal_and_exits_non_zero() {
     assert_eq!(std::fs::read_dir(&log_dir).unwrap().count(), 1);
     std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
 
-    let out =
-        Command::new(BINARY).args(["hint", "--socket", &scratch.socket(), "forget-worktree", &root]).output().unwrap();
+    let out = Command::new(BINARY)
+        .args(["worktree-drop", "--socket", &scratch.socket(), "forget-worktree", &root])
+        .output()
+        .unwrap();
 
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("remove worktree log"), "{out:?}");
     std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let out =
-        Command::new(BINARY).args(["hint", "--socket", &scratch.socket(), "forget-worktree", &root]).output().unwrap();
+    let out = Command::new(BINARY)
+        .args(["worktree-drop", "--socket", &scratch.socket(), "forget-worktree", &root])
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("\"dropped\":1"), "{out:?}");
     assert_eq!(std::fs::read_dir(&log_dir).unwrap().count(), 0);
@@ -745,11 +750,11 @@ fn the_watcher_logs_a_failed_worktree_forget_and_retries() {
     std::fs::remove_dir(&root).unwrap();
 
     wait_until("a logged forget error", Duration::from_secs(5), || daemon.log().contains("forget worktree"));
-    assert_eq!(daemon.counter("hint_dropped"), 0);
+    assert_eq!(daemon.counter("worktree_dropped"), 0);
     std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
 
     wait_until("the retried forget", Duration::from_secs(5), || {
-        daemon.counter("hint_dropped") == 1 && daemon.counter("disk_entries") == 0
+        daemon.counter("worktree_dropped") == 1 && daemon.counter("disk_entries") == 0
     });
     daemon.shutdown();
 }
@@ -961,7 +966,7 @@ fn the_watcher_forgets_a_restored_worktree_without_a_hello() {
     assert_eq!(daemon.counter("disk_entries"), 1, "{}", daemon.log());
     std::fs::remove_dir(&root).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while daemon.counter("hint_dropped") != 1 || daemon.counter("disk_entries") != 0 {
+    while daemon.counter("worktree_dropped") != 1 || daemon.counter("disk_entries") != 0 {
         assert!(Instant::now() < deadline, "the restored worktree was not forgotten: {}", daemon.log());
         std::thread::sleep(Duration::from_millis(10));
     }

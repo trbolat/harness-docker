@@ -7,13 +7,13 @@ use super::{ActionId, OutputId, Store};
 use crate::json::Object;
 
 #[derive(Default, Debug, PartialEq)]
-pub struct HintResult {
+pub struct WorktreeDrop {
     pub dropped: i64,
     pub bytes: i64,
     pub kept_shared: i64,
 }
 
-impl HintResult {
+impl WorktreeDrop {
     pub fn to_json(&self) -> String {
         let mut object = Object::new();
         object.int("dropped", self.dropped);
@@ -25,18 +25,18 @@ impl HintResult {
 
 impl Store {
     /// Acts on the entries that root used and no live worktree did.
-    pub fn forget_worktree(&self, root: &str) -> io::Result<HintResult> {
+    pub fn forget_worktree(&self, root: &str) -> io::Result<WorktreeDrop> {
         self.lock().forget_worktree(root)
     }
 }
 
 impl Locked<'_> {
-    fn forget_worktree(&mut self, root: &str) -> io::Result<HintResult> {
-        let Some(root_id) = self.roots.lookup(root) else { return Ok(HintResult::default()) };
+    fn forget_worktree(&mut self, root: &str) -> io::Result<WorktreeDrop> {
+        let Some(root_id) = self.roots.lookup(root) else { return Ok(WorktreeDrop::default()) };
         if let Some(path) = self.roots.log(root_id).map(Path::to_path_buf) {
             remove_worktree_log(&path)?;
         }
-        let mut hint_result = HintResult::default();
+        let mut worktree_drop = WorktreeDrop::default();
         let mut affected: HashMap<OutputId, i64> = HashMap::new();
         let used_here: Vec<ActionId> = self
             .entries
@@ -49,13 +49,13 @@ impl Locked<'_> {
             entry.worktrees.remove(&root_id);
             entry.logged.remove(&root_id);
             if !entry.worktrees.is_empty() {
-                hint_result.kept_shared += 1;
+                worktree_drop.kept_shared += 1;
                 continue;
             }
             let id = entry.output;
             let size = self.output(id).size;
             affected.insert(id, size);
-            hint_result.dropped += 1;
+            worktree_drop.dropped += 1;
             self.detach(action);
         }
         self.roots.forget(root_id);
@@ -63,12 +63,12 @@ impl Locked<'_> {
         for (id, size) in affected {
             let alive = self.outputs.get(&id).is_some_and(|o| !o.entries.is_empty());
             if !alive {
-                hint_result.bytes += size;
+                worktree_drop.bytes += size;
             }
         }
-        self.counters.hint_dropped += hint_result.dropped;
-        self.counters.hint_kept_shared += hint_result.kept_shared;
-        Ok(hint_result)
+        self.counters.worktree_dropped += worktree_drop.dropped;
+        self.counters.worktree_kept_shared += worktree_drop.kept_shared;
+        Ok(worktree_drop)
     }
 }
 

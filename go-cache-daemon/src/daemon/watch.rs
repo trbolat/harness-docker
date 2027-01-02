@@ -1,6 +1,6 @@
-//! Forgets the entries of removed worktrees. Nobody has to send a hint for a
-//! removed worktree, since the daemon learns every root from the clients' hellos
-//! and can see for itself that one is gone.
+//! Forgets the entries of removed worktrees. Nobody has to announce a removed
+//! worktree, since the daemon learns every root from the clients' hellos and
+//! can see for itself that one is gone.
 
 use std::io;
 use std::sync::Arc;
@@ -31,7 +31,7 @@ impl Daemon {
     /// begin between the check and the forgetting. The log line is written
     /// after the mutex is released so it cannot hold up a hello.
     fn forget_if_removed(&self, root: &str) {
-        let hint_result = {
+        let worktree_drop = {
             let mut sessions = self.sessions.lock().unwrap();
             if sessions.roots.get(root).is_some_and(|&live| live > 0) {
                 return;
@@ -43,14 +43,14 @@ impl Daemon {
                 }
                 Err(_) => {}
             }
-            let hint_result = match self.store.forget_worktree(root) {
-                Ok(hint_result) => hint_result,
+            let worktree_drop = match self.store.forget_worktree(root) {
+                Ok(worktree_drop) => worktree_drop,
                 Err(error) => return eprintln!("forget worktree {root}: {error}"),
             };
             sessions.roots.remove(root);
             sessions.activity.watch_removed_worktrees += 1;
-            hint_result
+            worktree_drop
         };
-        self.record_worktree_drop(root, &hint_result);
+        self.record_worktree_drop(root, &worktree_drop);
     }
 }

@@ -38,8 +38,8 @@ counters!(
     dropped_on_evict,
     dropped_on_evict_bytes,
     evictions_disk,
-    hint_dropped,
-    hint_kept_shared,
+    worktree_dropped,
+    worktree_kept_shared,
     pinned_peak_bytes,
 );
 

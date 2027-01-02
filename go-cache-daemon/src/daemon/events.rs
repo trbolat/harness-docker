@@ -1,6 +1,6 @@
 use super::Daemon;
 use crate::json::Object;
-use crate::store::{HintResult, StoreEventKind, TierMoves};
+use crate::store::{StoreEventKind, TierMoves, WorktreeDrop};
 use crate::timestamp::now_unix_nanos;
 
 impl Daemon {
@@ -34,11 +34,11 @@ impl Daemon {
         });
     }
 
-    pub fn record_worktree_drop(&self, root: &str, hint_result: &HintResult) {
+    pub fn record_worktree_drop(&self, root: &str, worktree_drop: &WorktreeDrop) {
         self.events.record("worktree_drop", now_unix_nanos(), |object| {
             object.string("root", root);
-            object.int("entries", hint_result.dropped);
-            object.int("bytes", hint_result.bytes);
+            object.int("entries", worktree_drop.dropped);
+            object.int("bytes", worktree_drop.bytes);
         });
     }
 

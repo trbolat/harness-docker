@@ -13,9 +13,9 @@ impl Daemon {
                 report.finish()
             }
             Op::ForgetWorktree => {
-                let hint_result = self.store.forget_worktree(&request.root).map_err(|error| error.to_string())?;
-                self.record_worktree_drop(&request.root, &hint_result);
-                hint_result.to_json()
+                let worktree_drop = self.store.forget_worktree(&request.root).map_err(|error| error.to_string())?;
+                self.record_worktree_drop(&request.root, &worktree_drop);
+                worktree_drop.to_json()
             }
             other => return Err(format!("unknown operation {:?}", other.name())),
         };

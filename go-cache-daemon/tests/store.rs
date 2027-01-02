@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use go_cache_daemon::policy::AdmissionLimit;
-use go_cache_daemon::store::{ActionId, Config, HintResult, Lease, OutputId, Store, StoreEventKind};
+use go_cache_daemon::store::{ActionId, Config, Lease, OutputId, Store, StoreEventKind, WorktreeDrop};
 use support::Scratch;
 
 #[derive(Clone)]
@@ -268,9 +268,9 @@ fn forget_worktree_acts_only_on_entries_no_live_worktree_used() {
     store.release(&dead);
     store.release(&live);
 
-    let hint_result = store.forget_worktree("/dead").unwrap();
+    let worktree_drop = store.forget_worktree("/dead").unwrap();
 
-    assert_eq!(hint_result, HintResult { dropped: 1, bytes: 30, kept_shared: 1 });
+    assert_eq!(worktree_drop, WorktreeDrop { dropped: 1, bytes: 30, kept_shared: 1 });
     // Room for one more body: lru would evict live-only, so dead-only must
     // have left at the forget.
     put_released(&store, "new", &body("n", 30));
@@ -378,9 +378,9 @@ fn worktrees_survive_a_restart() {
     drop(first);
 
     let second = open(&scratch, DEFAULTS);
-    let hint_result = second.forget_worktree("/dead").unwrap();
+    let worktree_drop = second.forget_worktree("/dead").unwrap();
 
-    assert_eq!(hint_result, HintResult { dropped: 1, bytes: 60, kept_shared: 1 });
+    assert_eq!(worktree_drop, WorktreeDrop { dropped: 1, bytes: 60, kept_shared: 1 });
     assert!(get(&second, "dead-only").is_none());
 }
 
@@ -429,13 +429,13 @@ fn a_forgotten_worktree_used_again_survives_a_restart() {
     put(&first, &live, "shared", &body("s", 60));
     first.release(&live);
     assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
-    assert_eq!(first.forget_worktree("/dead").unwrap(), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(first.forget_worktree("/dead").unwrap(), WorktreeDrop { dropped: 0, bytes: 0, kept_shared: 1 });
     assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
     drop(first);
 
     let second = open(&scratch, settings);
 
-    assert_eq!(second.forget_worktree("/dead").unwrap(), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(second.forget_worktree("/dead").unwrap(), WorktreeDrop { dropped: 0, bytes: 0, kept_shared: 1 });
     assert_eq!(get_from(&second, "/live", "shared"), Some(body("s", 60)));
 }
 
@@ -448,13 +448,13 @@ fn a_forgotten_worktree_does_not_come_back_after_a_restart() {
     put(&first, &live, "shared", &body("s", 60));
     first.release(&live);
     assert_eq!(get_from(&first, "/dead", "shared"), Some(body("s", 60)));
-    assert_eq!(first.forget_worktree("/dead").unwrap(), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(first.forget_worktree("/dead").unwrap(), WorktreeDrop { dropped: 0, bytes: 0, kept_shared: 1 });
     drop(first);
 
     let second = open(&scratch, settings);
 
-    assert_eq!(second.forget_worktree("/dead").unwrap(), HintResult::default());
-    assert_eq!(second.forget_worktree("/live").unwrap(), HintResult { dropped: 1, bytes: 60, kept_shared: 0 });
+    assert_eq!(second.forget_worktree("/dead").unwrap(), WorktreeDrop::default());
+    assert_eq!(second.forget_worktree("/live").unwrap(), WorktreeDrop { dropped: 1, bytes: 60, kept_shared: 0 });
     assert_eq!(get_from(&second, "/live", "shared"), None);
 }
 
@@ -822,7 +822,7 @@ fn a_failed_worktree_log_append_is_retried_by_a_later_use() {
 
     let second = open(&scratch, settings);
 
-    assert_eq!(second.forget_worktree("/live").unwrap(), HintResult { dropped: 0, bytes: 0, kept_shared: 1 });
+    assert_eq!(second.forget_worktree("/live").unwrap(), WorktreeDrop { dropped: 0, bytes: 0, kept_shared: 1 });
     assert_eq!(get_from(&second, "/new", "shared"), Some(body("s", 60)));
 }
 
@@ -902,7 +902,7 @@ fn a_failed_worktree_log_removal_leaves_the_root_for_a_later_forget() {
 
     assert!(failed.is_err(), "{failed:?}");
     assert_eq!(get_from(&store, "/dead", "x"), Some(body("x", 60)));
-    assert_eq!(store.forget_worktree("/dead").unwrap(), HintResult { dropped: 1, bytes: 60, kept_shared: 0 });
+    assert_eq!(store.forget_worktree("/dead").unwrap(), WorktreeDrop { dropped: 1, bytes: 60, kept_shared: 0 });
     assert_eq!(std::fs::read_dir(&log_dir).unwrap().count(), 0);
     assert!(get_from(&store, "/dead", "x").is_none());
 }
