@@ -425,13 +425,14 @@ A restarted daemon starts with an empty RAM tier in a new run directory,
 `<ram dir>/run-<run_started>`: the number is the one the stats lines carry, so
 a sample and its directory match. The killed run's RAM files stay until the
 `go` commands that were running at the kill have ended, because each of them
-keeps the paths the old daemon handed it until the command exits; right after
-a crash the RAM used on `/tmp` can therefore exceed the hard cap by up to the
-old run's size. Once no client of an earlier run is left, the daemon removes
-the stale directory, logs a `stale_ram_removed` event for it, and `report`
-counts these in its `stale RAM removed` row. The worktree watcher also watches
-the worktrees restored from the membership logs after a restart, so entries of
-a removed worktree leave even when no build runs in it again.
+keeps the paths the old daemon handed it until the command exits. The daemon
+counts the bytes held in those old run directories as used RAM against both
+caps, measured at start and on every 10 s pass, so new bodies spill to disk
+before the tmpfs fills. Once no client of an earlier run is left, the daemon
+removes the stale directory, logs a `stale_ram_removed` event for it, and
+`report` counts these in its `stale RAM removed` row. The worktree watcher
+also watches the worktrees restored from the membership logs after a restart,
+so entries of a removed worktree leave even when no build runs in it again.
 
 `go tool`, `go run` and `go generate` keep `GOCACHEPROG` out of the `go`
 command itself: a `go` symlink in `/usr/local/lib/harness-docker/guard-bin`
@@ -495,9 +496,10 @@ window without that field in its stats lines shows `not recorded` instead of 0.
 `docker stop` lets the daemon flush, within 30 s: with the daemon on the
 controller sets `TINI_KILL_PROCESS_GROUP=1` and `stop_grace_period: 30s` on the
 harness service. Compose's `init` would forward SIGTERM only to the exec'd
-command, so the entrypoint starts the command in the background, traps
-SIGTERM and SIGINT with a handler, waits for the command, then waits for the
-supervisor to finish the daemon's flush and exits with the command's status.
+command, so the entrypoint runs the command in the foreground instead, traps
+SIGTERM and SIGINT to record the group signal, then tells the supervisor to
+stop if it has not already received that signal, waits for it to finish the
+daemon's flush and exits with the command's status.
 The disk tier is in the container's writable layer, so only a stopped and
 started container keeps it; `docker compose down` or removing the container
 drops the layer and the disk tier anyway.
