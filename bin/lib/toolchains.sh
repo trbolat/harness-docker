@@ -454,8 +454,9 @@ go_cache_daemon_bytesize() {
   printf '%s' $(( number << unit_shift ))
 }
 
-# The daemon's tmpfs holds the RAM tier, its staging files, the socket and the
-# fallback directory, so it is the hard cap plus headroom for the rest.
+# The daemon's tmpfs holds the RAM tier, its staging files and the socket, so
+# it is the hard cap plus headroom for the rest. The fallback directory sits
+# beside the mount so a full tmpfs cannot fail a put.
 go_cache_daemon_tmpfs_bytes() {
   local bytes
   bytes=$(go_cache_daemon_bytesize "$1") || return 1
@@ -489,7 +490,7 @@ toolchain_compose_go_cache_daemon_env() {
   # The client gets these on its GOCACHEPROG command line and the rest of the
   # container reads them from the environment, so both have to agree.
   daemon_socket=/tmp/go-cache-daemon/daemon.sock
-  daemon_fallback=/tmp/go-cache-daemon/fallback
+  daemon_fallback=/tmp/go-cache-daemon-fallback
   daemon_rpc_timeout="${GO_CACHE_DAEMON_RPC_TIMEOUT:-10s}"
   daemon_log_dir="${GO_CACHE_DAEMON_LOG_DIR:-$HOST_HOME/.cache/go-cache-daemon/log}"
   for client_word in /usr/local/bin/go-cache-daemon client --socket "$daemon_socket" \

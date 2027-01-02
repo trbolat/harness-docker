@@ -27,25 +27,25 @@ impl Locked<'_> {
 
     fn evict_for(&mut self, size: i64) -> bool {
         let (soft_cap, hard_cap) = (self.store.config.ram_max, self.store.config.ram_hard_max);
-        while self.ram_bytes + self.ram_reserved + size > soft_cap {
+        while self.ram_used() + self.ram_reserved + size > soft_cap {
             // Evicting cannot help a body that does not fit beside the pinned
-            // files and the copies in flight to pinned ones.
-            if size > hard_cap - self.pinned_bytes - self.ram_reserved {
+            // files, the copies in flight to pinned ones and the stale runs.
+            if size > hard_cap - self.pinned_bytes - self.ram_reserved - self.stale_ram_bytes {
                 return false;
             }
             if !self.evict_next() {
                 break;
             }
         }
-        self.ram_bytes + self.ram_reserved + size <= hard_cap
+        self.ram_used() + self.ram_reserved + size <= hard_cap
     }
 
     fn trim_ram(&mut self) {
-        while self.ram_bytes + self.ram_reserved > self.store.config.ram_max {
+        while self.ram_used() + self.ram_reserved > self.store.config.ram_max {
             let Some(victim) = self.ram_queue.next() else { break };
             self.evict_from_ram(victim);
         }
-        if self.ram_bytes + self.ram_reserved <= self.store.config.ram_max {
+        if self.ram_used() + self.ram_reserved <= self.store.config.ram_max {
             self.end_hard_cap_episode();
         }
     }

@@ -30,7 +30,7 @@ impl State {
         self.hard_cap_episode = Some(HardCapEpisode::default());
         self.events.push(StoreEvent {
             unix_nanos: now_unix_nanos(),
-            kind: StoreEventKind::HardCapReached { bytes, ram_bytes: self.ram_bytes, pinned_bytes: self.pinned_bytes },
+            kind: StoreEventKind::HardCapReached { bytes, ram_bytes: self.ram_used(), pinned_bytes: self.pinned_bytes },
         });
     }
 

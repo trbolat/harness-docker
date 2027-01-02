@@ -57,6 +57,7 @@ pub(super) struct State {
     pub uses: u64,
     pub serials: u64,
     pub ram_bytes: i64,
+    pub stale_ram_bytes: i64,
     pub ram_reserved: i64,
     pub disk_bytes: i64,
     pub pinned_bytes: i64,
@@ -79,6 +80,7 @@ impl State {
             uses: 0,
             serials: 0,
             ram_bytes: 0,
+            stale_ram_bytes: 0,
             ram_reserved: 0,
             disk_bytes: 0,
             pinned_bytes: 0,
@@ -125,6 +127,17 @@ impl State {
         self.disk_queue.place(id, &mut output.disk_rank, on_disk.then_some(last_use));
     }
 
+    pub fn ram_used(&self) -> i64 {
+        self.ram_bytes + self.stale_ram_bytes
+    }
+
+    pub fn set_stale_ram_bytes(&mut self, bytes: i64) {
+        self.stale_ram_bytes = bytes;
+        let used = self.ram_used();
+        self.counters.ram_peak_bytes = self.counters.ram_peak_bytes.max(used);
+        self.over_soft.observe(used);
+    }
+
     pub fn set_in_ram(&mut self, id: OutputId, in_ram: bool) {
         let output = self.output(id);
         if output.in_ram == in_ram {
@@ -134,9 +147,9 @@ impl State {
         let delta = if in_ram { output.size } else { -output.size };
         let pinned = output.pins > 0;
         self.ram_bytes += delta;
-        self.counters.ram_peak_bytes = self.counters.ram_peak_bytes.max(self.ram_bytes);
-        let ram_bytes = self.ram_bytes;
-        self.over_soft.observe(ram_bytes);
+        let used = self.ram_used();
+        self.counters.ram_peak_bytes = self.counters.ram_peak_bytes.max(used);
+        self.over_soft.observe(used);
         if pinned {
             self.add_pinned(delta);
         }

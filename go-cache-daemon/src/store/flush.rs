@@ -37,7 +37,7 @@ impl Store {
                 locked.evict_from_ram(id);
             }
         }
-        if locked.ram_bytes + locked.ram_reserved <= locked.store.config.ram_max {
+        if locked.ram_used() + locked.ram_reserved <= locked.store.config.ram_max {
             locked.end_hard_cap_episode();
         }
         locked.moves_since(before)

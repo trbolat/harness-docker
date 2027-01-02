@@ -40,6 +40,20 @@ impl StaleRuns {
         })
     }
 
+    pub fn pending_bytes(&self) -> i64 {
+        let pending = self.pending.lock().unwrap();
+        let mut total = 0;
+        for name in pending.iter() {
+            let path = self.ram_dir.join(name);
+            match measure_entry(&path) {
+                Ok(Some(bytes)) => total += bytes,
+                Ok(None) => {}
+                Err(error) => eprintln!("measure stale RAM entry {}: {error}", path.display()),
+            }
+        }
+        total
+    }
+
     /// Removes every stale entry once no client of an earlier run is alive.
     pub fn remove_finished(&self) -> Vec<Removed> {
         let mut pending = self.pending.lock().unwrap();
@@ -81,7 +95,21 @@ impl Daemon {
                 object.int("bytes", removed.bytes);
             });
         }
+        self.store.set_stale_ram_bytes(self.stale.pending_bytes());
         self.store.resume_disk_cleanup();
+    }
+}
+
+fn measure_entry(path: &Path) -> io::Result<Option<i64>> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if metadata.is_dir() {
+        directory_bytes(path).map(Some)
+    } else {
+        i64::try_from(metadata.len()).map(Some).map_err(io::Error::other)
     }
 }
 

@@ -79,7 +79,7 @@ impl Store {
             locked.outputs.values().filter(|o| in_tier(o)).map(|o| o.entries.len() as i64).sum()
         };
         Snapshot {
-            ram_bytes: locked.ram_bytes,
+            ram_bytes: locked.ram_used(),
             ram_entries: count(|output| output.in_ram),
             disk_bytes: locked.disk_bytes,
             disk_entries: count(|output| output.on_disk),

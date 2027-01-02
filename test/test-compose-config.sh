@@ -79,7 +79,7 @@ for entry in \
   'GO_CACHE_DAEMON_STATS_INTERVAL: 60s' \
   'GO_CACHE_DAEMON_FLUSH_ON_SHUTDOWN: "true"' \
   "GO_CACHE_DAEMON_LOG_DIR: $home/.cache/go-cache-daemon/log" \
-  'GO_CACHE_DAEMON_FALLBACK_DIR: /tmp/go-cache-daemon/fallback' \
+  'GO_CACHE_DAEMON_FALLBACK_DIR: /tmp/go-cache-daemon-fallback' \
   'GO_CACHE_DAEMON_RPC_TIMEOUT: 10s' \
   'TINI_KILL_PROCESS_GROUP: "1"'
 do
@@ -88,7 +88,10 @@ done
 # The long GOCACHEPROG value is wrapped by compose config; both halves stay
 # contiguous text of the single value.
 grep -Fq '      GOCACHEPROG: /usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/daemon.sock' "$TMP/daemon"
-grep -Fq -- "--fallback-dir /tmp/go-cache-daemon/fallback --rpc-timeout 10s --log-dir $home/.cache/go-cache-daemon/log" "$TMP/daemon"
+grep -Fq -- "--fallback-dir /tmp/go-cache-daemon-fallback --rpc-timeout 10s --log-dir $home/.cache/go-cache-daemon/log" "$TMP/daemon"
+# The fallback directory must not be below the daemon tmpfs mount.
+fallback_dir=$(sed -n 's/^      GO_CACHE_DAEMON_FALLBACK_DIR: //p' "$TMP/daemon")
+case "$fallback_dir" in /tmp/go-cache-daemon/*) echo 'fallback directory is below the daemon tmpfs' >&2; exit 1 ;; esac
 grep -Fxq '        GO_CACHE_DAEMON: "yes"' "$TMP/daemon"
 grep -Fxq '    stop_grace_period: 30s' "$TMP/daemon" || { echo 'go cache daemon stop_grace_period missing from the harness service' >&2; exit 1; }
 grep -Fxq '      - /tmp/go-cache-daemon:rw,noexec,nosuid,nodev,size=8589934592,mode=1777' "$TMP/daemon" || { echo 'go cache daemon tmpfs mount missing or wrongly sized' >&2; exit 1; }

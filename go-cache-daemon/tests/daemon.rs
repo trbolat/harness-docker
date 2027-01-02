@@ -281,6 +281,68 @@ fn a_stale_run_directory_is_removed_once_no_older_client_is_alive() {
 }
 
 #[test]
+fn stale_run_bytes_count_against_the_caps_until_the_directory_is_removed() {
+    let _turn = older_client_turn();
+    let scratch = Scratch::new();
+    let log = scratch.path("log");
+    let ram = scratch.0.join("ram");
+    std::fs::create_dir_all(ram.join("run-1/o")).unwrap();
+    std::fs::write(ram.join("run-1/o/body"), [b'x'; 60]).unwrap();
+
+    let holding = UnixListener::bind(scratch.path("hold.sock")).unwrap();
+    let mut client = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.path("hold.sock"),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "5s",
+            "--log-dir",
+            &log,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _stdin = client.stdin.take().unwrap();
+    let (_held, _) = holding.accept().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+
+    let daemon = Daemon::start(&scratch, &[("ram-max", "100"), ("ram-hard-max", "100")]);
+    assert_eq!(daemon.counter("ram_bytes"), 60, "stale run bytes are not counted: {}", daemon.log());
+    let session = connect(&scratch);
+    put(&session, 1, &[b'a'; 60]);
+    let spilled = get(&session, 1);
+    assert!(!spilled.miss);
+    assert!(
+        Path::new(&spilled.disk_path).starts_with(scratch.0.join("disk")),
+        "a body stayed in RAM beside the stale run: {}",
+        spilled.disk_path
+    );
+    close(&session);
+
+    client.kill().unwrap();
+    client.wait().unwrap();
+    wait_until("the stale run directory", Duration::from_secs(15), || {
+        !ram.join("run-1").exists() && daemon.counter("ram_bytes") == 0
+    });
+    let session = connect(&scratch);
+    put(&session, 2, &[b'b'; 60]);
+    let after = get(&session, 2);
+    assert!(!after.miss);
+    assert!(
+        Path::new(&after.disk_path).starts_with(scratch.0.join("ram")),
+        "a body spilled after the stale run was gone: {}",
+        after.disk_path
+    );
+    close(&session);
+    daemon.shutdown();
+}
+
+#[test]
 fn a_stale_file_directly_under_the_ram_directory_is_removed() {
     let _turn = older_client_turn();
     let scratch = Scratch::new();

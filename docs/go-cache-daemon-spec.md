@@ -59,9 +59,10 @@ lives on a tmpfs of its own at `/tmp/go-cache-daemon`, mounted by the compose
 override and sized to the RAM hard cap plus 2 GB (8 GB by default), and the
 disk tier lives under `$HOST_HOME/.cache`. The tmpfs is mounted `noexec`: no
 file below it is executed. The entrypoint refuses a RAM directory that is not
-on a tmpfs. A single tier shared across containers was not built; the measured
-design is one daemon per container. The controller mounts and shares no cache
-directory for it.
+on a tmpfs. The fallback directory is `/tmp/go-cache-daemon-fallback`, beside
+that mount, so a full tmpfs cannot fail a put. A single tier shared across
+containers was not built; the measured design is one daemon per container. The
+controller mounts and shares no cache directory for it.
 
 ### Supervisor
 
@@ -103,7 +104,7 @@ Fixed runtime paths, set by the controller and not `.env` keys:
 | --- | --- |
 | `GO_CACHE_DAEMON_SOCKET` | `/tmp/go-cache-daemon/daemon.sock` |
 | `GO_CACHE_DAEMON_RAM_DIR` | `/tmp/go-cache-daemon/ram` |
-| `GO_CACHE_DAEMON_FALLBACK_DIR` | `/tmp/go-cache-daemon/fallback` |
+| `GO_CACHE_DAEMON_FALLBACK_DIR` | `/tmp/go-cache-daemon-fallback` |
 | `GO_CACHE_DAEMON_DISK_DIR` | `$HOST_HOME/.cache/go-cache-daemon/disk` |
 
 `GO_CACHE_DAEMON` needs both the Go and Rust toolchains on: Rust builds the
@@ -136,8 +137,10 @@ from `/proc/self/stat`. The same check also holds disk trimming and orphan
 body removal after a restart until no client of an earlier run is alive. It
 runs once at start and every 10 s on the trimming thread until no stale entry
 is left and the disk tier is no longer held back. A restarted daemon therefore
-starts with an empty RAM tier, while the tmpfs can hold up to the killed run's
-size above the hard cap until the `go` commands of that run have ended.
+starts with an empty RAM tier, while the bytes held in stale run directories
+count as used RAM against both caps of the new run, measured at start and on
+every 10 s pass, so new bodies spill to disk before the tmpfs fills; the count
+is gone once the directories are removed.
 
 ### Disk tier
 
@@ -176,7 +179,7 @@ With the flag on, the controller's toolchain compose override adds every
 setting and fixed path, plus:
 
 ```
-GOCACHEPROG=/usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/daemon.sock --fallback-dir /tmp/go-cache-daemon/fallback --rpc-timeout <RPC_TIMEOUT> --log-dir <LOG_DIR>
+GOCACHEPROG=/usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/daemon.sock --fallback-dir /tmp/go-cache-daemon-fallback --rpc-timeout <RPC_TIMEOUT> --log-dir <LOG_DIR>
 TINI_KILL_PROCESS_GROUP=1
 ```
 
@@ -215,7 +218,8 @@ so the daemon is on every build's path. Two mechanisms cover a hung or dead
 daemon:
 
 - the client's RPC timeout (`GO_CACHE_DAEMON_RPC_TIMEOUT`, 10 s by default);
-- a fallback directory on `/tmp` (`GO_CACHE_DAEMON_FALLBACK_DIR`): while the
+- a fallback directory on `/tmp` at `/tmp/go-cache-daemon-fallback`
+  (`GO_CACHE_DAEMON_FALLBACK_DIR`), beside the daemon's tmpfs: while the
   daemon is unreachable the client answers a miss and writes to the fallback
   directory, so builds continue, uncached for that `go` command, instead of
   failing.

@@ -362,16 +362,19 @@ proportional to the number of worktrees. The measurements and the design are
 in [docs/go-cache-daemon-spec.md](go-cache-daemon-spec.md).
 
 RAM cost: with the daemon on, the compose override mounts a tmpfs of its own at
-`/tmp/go-cache-daemon`, so the socket, the RAM tier, the staging files and the
-fallback directory stay off the shared `/tmp` and the writable layer. Its size
-is the RAM hard cap plus 2 GB (**8 GB by default per container**) and it is
-mounted `noexec`, because nothing below it is executed. The RAM tier can grow
-to **6 GB by default per container** (hard cap). Above the soft cap (4 GB by
-default) the daemon evicts least recently used entries; files a running `go`
-command still holds can take it over the soft cap, and once the hard cap is
-reached new bodies spill to disk instead. After 30 minutes without a client
-the daemon shrinks the RAM tier back to empty. Every container runs its own
-daemon; one tier shared across containers is not built.
+`/tmp/go-cache-daemon`, so the socket, the RAM tier and the staging files stay
+off the shared `/tmp` and the writable layer. The fallback directory is
+`/tmp/go-cache-daemon-fallback` beside that mount, so a full tmpfs cannot fail
+a put. Its size is the RAM hard cap plus 2 GB (**8 GB by default per
+container**) and it is mounted `noexec`, because nothing below it is executed.
+The RAM tier can grow to **6 GB by default per container** (hard cap). Above
+the soft cap (4 GB by default) the daemon evicts least recently used entries;
+files a running `go` command still holds can take it over the soft cap, and
+once the hard cap is reached new bodies spill to disk instead. Bytes held in
+the RAM directories of older runs count as used RAM against both caps until
+those clients end and the directories are removed. After 30 minutes without a
+client the daemon shrinks the RAM tier back to empty. Every container runs its
+own daemon; one tier shared across containers is not built.
 
 The settings are read from `config/.env` and passed to the container by the
 controller's compose override. The controller only parses
@@ -394,7 +397,7 @@ the daemon and the client validate every setting and refuse a bad value:
 | `GO_CACHE_DAEMON_LOG_DIR` | log directory | `$HOST_HOME/.cache/go-cache-daemon/log` |
 | `GO_CACHE_DAEMON_SOCKET` | fixed: unix socket of the daemon; not a `config/.env` key | `/tmp/go-cache-daemon/daemon.sock` |
 | `GO_CACHE_DAEMON_RAM_DIR` | fixed: RAM tier directory on the daemon's tmpfs; not a `config/.env` key | `/tmp/go-cache-daemon/ram` |
-| `GO_CACHE_DAEMON_FALLBACK_DIR` | fixed: directory the client uses when the daemon is unreachable; not a `config/.env` key | `/tmp/go-cache-daemon/fallback` |
+| `GO_CACHE_DAEMON_FALLBACK_DIR` | fixed: directory the client uses when the daemon is unreachable, beside the daemon's tmpfs; not a `config/.env` key | `/tmp/go-cache-daemon-fallback` |
 | `GO_CACHE_DAEMON_DISK_DIR` | fixed: disk tier directory; not a `config/.env` key | `$HOST_HOME/.cache/go-cache-daemon/disk` |
 
 The compose override adds the tmpfs mount and all of this only when the flag is

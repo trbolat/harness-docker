@@ -920,7 +920,12 @@ assert_eq "$( (export HOST_HOME="$home" HOME="$home" E2E_BROWSER_TOOLCHAIN=yes; 
 assert_eq "$( (export HOST_HOME="$home" HOME="$home" GO_CACHE_DAEMON=no; unset GO_VERSION RUST_VERSION GOPATH E2E_BROWSER_TOOLCHAIN SECURITY_TOOLCHAIN SECURITY_VERSION OBSERVABILITY_TOOLCHAIN OBSERVABILITY_VERSION; source "$ROOT/bin/lib/toolchains.sh"; toolchain_compose_yaml) )" '' 'go cache daemon off adds no override'
 # A log directory with a space stays one word on the client command line.
 override=$( (export HOST_HOME="$home" HOME="$home" GO_CACHE_DAEMON=yes GO_CACHE_DAEMON_LOG_DIR="$home/my logs"; unset GO_VERSION RUST_VERSION GOPATH E2E_BROWSER_TOOLCHAIN SECURITY_TOOLCHAIN SECURITY_VERSION OBSERVABILITY_TOOLCHAIN OBSERVABILITY_VERSION; source "$ROOT/bin/lib/toolchains.sh"; toolchain_compose_yaml) )
-grep -Fq -- "GOCACHEPROG: '/usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/daemon.sock --fallback-dir /tmp/go-cache-daemon/fallback --rpc-timeout 10s --log-dir ''$home/my logs'''" <<< "$override" || { echo 'GOCACHEPROG must quote a path containing a space' >&2; exit 1; }
+grep -Fq -- "GOCACHEPROG: '/usr/local/bin/go-cache-daemon client --socket /tmp/go-cache-daemon/daemon.sock --fallback-dir /tmp/go-cache-daemon-fallback --rpc-timeout 10s --log-dir ''$home/my logs'''" <<< "$override" || { echo 'GOCACHEPROG must quote a path containing a space' >&2; exit 1; }
+# The fallback directory sits beside the daemon's tmpfs, not below it: a full
+# tmpfs must not fail a put.
+fallback_dir=$(sed -n "s/^      GO_CACHE_DAEMON_FALLBACK_DIR: '\(.*\)'/\1/p" <<< "$override")
+[[ "$fallback_dir" == /tmp/go-cache-daemon-fallback ]] || { echo "fallback directory is $fallback_dir" >&2; exit 1; }
+case "$fallback_dir" in /tmp/go-cache-daemon/*) echo 'fallback directory is below the daemon tmpfs' >&2; exit 1 ;; esac
 # The daemon tmpfs is sized from the hard cap in the daemon's units.
 out=$(render GO_CACHE_DAEMON=yes GO_CACHE_DAEMON_RAM_HARD_MAX=1024MB)
 grep -Fq '/tmp/go-cache-daemon:rw,noexec,nosuid,nodev,size=3221225472,mode=1777' <<< "$out" || { echo 'tmpfs size not computed from an MB hard cap' >&2; exit 1; }

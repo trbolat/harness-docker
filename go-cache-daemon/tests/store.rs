@@ -325,6 +325,28 @@ fn a_new_run_keeps_the_ram_files_of_the_previous_run() {
 }
 
 #[test]
+fn stale_ram_bytes_count_against_both_caps() {
+    let scratch = Scratch::new();
+    let store = open(&scratch, SOFT_CAPPED);
+    store.set_stale_ram_bytes(60);
+    let lease = store.new_lease("/w");
+    let path = put(&store, &lease, "over-soft", &body("a", 60));
+    assert!(Path::new(&path).starts_with(scratch.0.join("ram")), "{path}");
+    store.release(&lease);
+    store.trim_ram();
+    let snapshot = store.snapshot();
+    assert_eq!(snapshot.ram_bytes, 60, "the body stayed over the soft cap beside the stale bytes");
+
+    let scratch = Scratch::new();
+    let store = open(&scratch, SOFT_CAPPED);
+    store.set_stale_ram_bytes(60);
+    let lease = store.new_lease("/w");
+    let path = put(&store, &lease, "over-hard", &body("b", 100));
+    assert!(Path::new(&path).starts_with(scratch.0.join("disk")), "{path}");
+    store.release(&lease);
+}
+
+#[test]
 fn a_restart_rebuilds_the_disk_index() {
     let scratch = Scratch::new();
     let first = open(&scratch, DEFAULTS);

@@ -133,6 +133,11 @@ impl Store {
         std::mem::take(&mut self.lock().events)
     }
 
+    /// Records RAM still held by the RAM directories of earlier runs.
+    pub fn set_stale_ram_bytes(&self, bytes: i64) {
+        self.lock().set_stale_ram_bytes(bytes);
+    }
+
     /// Where clients write the bodies they put.
     pub fn ram_tmp_dir(&self) -> PathBuf {
         self.ram.tmp_dir()
