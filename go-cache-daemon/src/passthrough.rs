@@ -263,6 +263,9 @@ fn exec_tool(
     if invocation.print_only {
         return exec_go(next, program, args, true);
     }
+    if invocation.name == OsStr::new("dist") {
+        return exec_go(next, program, args, true);
+    }
     let executable = match build_tool(next, program, args, tool_index, &invocation) {
         Ok(executable) => executable,
         Err(code) => return code,

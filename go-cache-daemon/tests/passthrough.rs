@@ -370,6 +370,16 @@ fn go_tool_keeps_arguments_cwd_status_and_signals() {
 }
 
 #[test]
+fn go_tool_dist_runs_the_real_go_unchanged() {
+    let scratch = Scratch::new();
+    let passthrough = Passthrough::new(&scratch);
+    let out = passthrough.invoke(&["tool", "dist", "list"]);
+    let (got, gocacheprog) = fields(&out);
+    assert_eq!(got, ["tool", "dist", "list"]);
+    assert_eq!(gocacheprog, "<unset>");
+}
+
+#[test]
 fn a_tool_that_does_not_build_reports_gos_status() {
     let scratch = Scratch::new();
     let real = RealGo::new(&scratch);

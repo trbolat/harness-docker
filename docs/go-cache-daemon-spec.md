@@ -261,9 +261,10 @@ unchanged, plus `GOROOT` of the toolchain that built it and `GOROOT/bin` first
 on `PATH`, in the directory `go tool` would run it in; its exit status and
 signals are its own. A failing build reports Go's own message and status, with
 no fallback to another way of running the tool. `go tool` with no name and
-`go tool -n` stay as before. The tool's own build therefore still writes Go's
-disk cache, while the tool and any `go` command it starts keep the cache
-program.
+`go tool -n` stay as before, and `go tool dist` runs through the real `go`
+with its arguments unchanged because the Go command handles `dist` itself.
+The tool's own build therefore still writes Go's disk cache, while the tool
+and any `go` command it starts keep the cache program.
 
 `go run` also builds without `GOCACHEPROG`, so its executable cache stays on
 disk. When `GOCACHEPROG` is set and neither `GOOS` nor `GOARCH` is set in the

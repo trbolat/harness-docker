@@ -437,7 +437,8 @@ dispatches them through the same binary's pass-through mode, because Go caches
 `go tool` and `go run` executables only in its own disk cache and `go generate`
 puts `GOROOT/bin` first on `PATH`. `go tool <name>` then execs the built tool
 directly with `GOCACHEPROG` restored and the toolchain's `GOROOT` and
-`GOROOT/bin` first on `PATH`; `go run` wraps the built program through the same
+`GOROOT/bin` first on `PATH`; `go tool dist` runs through the real `go`
+unchanged; `go run` wraps the built program through the same
 binary's exec step so it starts with `GOCACHEPROG` too. The tool's own build,
 `go run`'s build and `go generate` still write Go's disk cache. The `go run`
 program runs without the cache program when `GOOS` or `GOARCH` is set
