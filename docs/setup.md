@@ -441,9 +441,10 @@ directly with `GOCACHEPROG` restored and the toolchain's `GOROOT` and
 unchanged; `go run` wraps the built program through the same
 binary's exec step so it starts with `GOCACHEPROG` too. The tool's own build,
 `go run`'s build and `go generate` still write Go's disk cache. The `go run`
-program runs without the cache program when `GOOS` or `GOARCH` is set
-(cross-compilation needs `go_<os>_<arch>_exec`) or when a later `-exec`
-overrides the pass-through's. `go tool` directives inside `go generate` or
+program runs without the cache program when `GOOS` or `GOARCH` differs from
+the host's (cross-compilation needs `go_<os>_<arch>_exec`), when `GOFLAGS`
+carries `-exec` or `--exec`, or when a later `-exec` overrides the
+pass-through's. `go tool` directives inside `go generate` or
 `go test` never reach the pass-through. `go-cache-trim` is unchanged and keeps
 capping `GOCACHE` with `GO_CACHE_CAP_GB` in both states; with the daemon on,
 `GOCACHE` holds only what those pass-through builds write.

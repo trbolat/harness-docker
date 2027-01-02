@@ -253,6 +253,14 @@ fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+fn host_go_platform() -> (String, String) {
+    let output = Command::new("go").args(["env", "GOOS", "GOARCH"]).output().expect("a real go on PATH");
+    assert!(output.status.success(), "go env GOOS GOARCH: {output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut lines = text.lines();
+    (lines.next().expect("GOOS").trim().to_owned(), lines.next().expect("GOARCH").trim().to_owned())
+}
+
 #[test]
 fn other_commands_and_unwrapped_tool_and_generate_keep_their_arguments() {
     let scratch = Scratch::new();
@@ -304,10 +312,26 @@ fn go_run_inserts_its_exec_program_and_carries_the_cache_program() {
 }
 
 #[test]
+fn go_run_inserts_nothing_when_goflags_sets_exec() {
+    let scratch = Scratch::new();
+    let passthrough = Passthrough::new(&scratch);
+    for goflags in ["-exec=/runner", "--exec=/runner", "-exec='/path with space/runner'"] {
+        let out = passthrough.invoke_with(&["run", "./x"], Some("prog"), &[("GOFLAGS", goflags)]);
+        let (got, gocacheprog) = fields(&out);
+        assert_eq!(got, ["run", "./x"], "{goflags}");
+        assert_eq!(gocacheprog, "<unset>", "{goflags}");
+        assert_eq!(carrier(&out), "<unset>", "{goflags}");
+    }
+}
+
+#[test]
 fn go_run_adds_no_exec_when_it_cannot_restore_the_cache_program() {
     let scratch = Scratch::new();
     let passthrough = Passthrough::new(&scratch);
-    for extra in [&[("GOOS", "linux")][..], &[("GOARCH", "arm64")][..]] {
+    let (host_goos, host_goarch) = host_go_platform();
+    let cross_goos = if host_goos == "linux" { "plan9" } else { "linux" };
+    let cross_goarch = if host_goarch == "amd64" { "arm64" } else { "amd64" };
+    for extra in [&[("GOOS", cross_goos)][..], &[("GOARCH", cross_goarch)][..]] {
         let out = passthrough.invoke_with(&["run", "./x"], Some("prog"), extra);
         let (got, gocacheprog) = fields(&out);
         assert_eq!(got, ["run", "./x"], "{extra:?}");
@@ -319,6 +343,21 @@ fn go_run_adds_no_exec_when_it_cannot_restore_the_cache_program() {
     assert_eq!(got, ["run", "./x"]);
     assert_eq!(gocacheprog, "<unset>");
     assert_eq!(carrier(&out), "<unset>");
+}
+
+#[test]
+fn go_run_inserts_its_exec_when_goos_or_goarch_match_the_host() {
+    let scratch = Scratch::new();
+    let passthrough = Passthrough::new(&scratch);
+    let own = std::fs::canonicalize(BINARY).unwrap().to_string_lossy().into_owned();
+    let (host_goos, host_goarch) = host_go_platform();
+    for (name, value) in [("GOOS", host_goos.as_str()), ("GOARCH", host_goarch.as_str())] {
+        let out = passthrough.invoke_with(&["run", "./x"], Some("prog"), &[(name, value)]);
+        let (got, gocacheprog) = fields(&out);
+        assert_eq!(got, ["run", "-exec", &own, "./x"], "{name}={value}");
+        assert_eq!(gocacheprog, "<unset>", "{name}={value}");
+        assert_eq!(carrier(&out), "prog", "{name}={value}");
+    }
 }
 
 #[test]
@@ -429,15 +468,36 @@ fn a_later_exec_wins_for_go_run() {
 }
 
 #[test]
-fn go_run_with_goos_set_runs_the_program_without_the_cache_program() {
+fn go_run_with_the_host_goos_or_goarch_keeps_the_cache_program() {
     let scratch = Scratch::new();
     let real = RealGo::new(&scratch);
-    let out = real.run_with(&["run", "./cmd/program", "x"], Some("prog arg"), &[("GOOS", "linux")]);
-    assert!(out.status.success(), "{out:?}");
-    let text = stdout(&out);
-    assert!(text.lines().any(|line| line == "gocacheprog="), "{text}");
-    assert!(text.lines().any(|line| line == "child-gocacheprog="), "{text}");
-    assert!(text.contains("carrier=<unset>\n"), "{text}");
+    let (host_goos, host_goarch) = host_go_platform();
+    for (name, value) in [("GOOS", host_goos.as_str()), ("GOARCH", host_goarch.as_str())] {
+        let out = real.run_with(&["run", "./cmd/program", "x"], Some("prog arg"), &[(name, value)]);
+        assert!(out.status.success(), "{name}={value}: {out:?}");
+        let text = stdout(&out);
+        assert!(text.contains("gocacheprog=prog arg\n"), "{name}={value}: {text}");
+        assert!(text.contains("child-gocacheprog=prog arg\n"), "{name}={value}: {text}");
+        assert!(text.lines().any(|line| line == "args=[\"x\"]"), "{name}={value}: {text}");
+        assert!(text.contains("carrier=<unset>\n"), "{name}={value}: {text}");
+    }
+}
+
+#[test]
+fn go_run_keeps_a_runner_set_in_goflags() {
+    let scratch = Scratch::new();
+    let real = RealGo::new(&scratch);
+    for goflags in [format!("-exec={}", real.user_exec.display()), format!("--exec={}", real.user_exec.display())] {
+        let out = real.run_with(&["run", "./cmd/program", "x"], Some("prog arg"), &[("GOFLAGS", &goflags)]);
+        assert!(out.status.success(), "{goflags}: {out:?}");
+        let text = stdout(&out);
+        assert!(
+            text.lines().any(|line| line.starts_with("user-exec args=") && line.ends_with(" x")),
+            "{goflags}: {text}"
+        );
+        assert!(text.contains("user-exec-gocacheprog=<unset>\n"), "{goflags}: {text}");
+        assert!(!text.contains("gocacheprog=prog arg\n"), "{goflags}: {text}");
+    }
 }
 
 #[test]

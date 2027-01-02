@@ -77,7 +77,7 @@ fn exec_go(next: &Path, program: &OsStr, args: &[OsString], remove_gocacheprog: 
 fn exec_run(next: &Path, program: &OsStr, args: &[OsString], run_index: usize, own: &Path) -> ExitCode {
     let gocacheprog = std::env::var_os("GOCACHEPROG");
     let wraps_program =
-        gocacheprog.is_some() && std::env::var_os("GOOS").is_none() && std::env::var_os("GOARCH").is_none();
+        gocacheprog.is_some() && targets_host() && !goflags_sets_exec(std::env::var_os("GOFLAGS").as_deref());
     let mut command = Command::new(next);
     command.arg0(program);
     command.env_remove("GOCACHEPROG");
@@ -92,6 +92,39 @@ fn exec_run(next: &Path, program: &OsStr, args: &[OsString], run_index: usize, o
         command.args(args);
     }
     replace_process(command, next)
+}
+
+fn targets_host() -> bool {
+    let env_matches = |name: &str, host: &str| match std::env::var_os(name) {
+        Some(value) => value.as_os_str() == OsStr::new(host),
+        None => true,
+    };
+    env_matches("GOOS", host_goos()) && env_matches("GOARCH", host_goarch())
+}
+
+fn host_goos() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    }
+}
+
+fn host_goarch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        "x86" => "386",
+        other => other,
+    }
+}
+
+fn goflags_sets_exec(goflags: Option<&OsStr>) -> bool {
+    let Some(goflags) = goflags.and_then(OsStr::to_str) else {
+        return false;
+    };
+    goflags
+        .split_whitespace()
+        .any(|word| word == "-exec" || word == "--exec" || word.starts_with("-exec=") || word.starts_with("--exec="))
 }
 
 fn run_exec_position(args: &[OsString], run_index: usize) -> usize {

@@ -267,14 +267,16 @@ The tool's own build therefore still writes Go's disk cache, while the tool
 and any `go` command it starts keep the cache program.
 
 `go run` also builds without `GOCACHEPROG`, so its executable cache stays on
-disk. When `GOCACHEPROG` is set and neither `GOOS` nor `GOARCH` is set in the
-environment, the pass-through inserts `-exec <pass-through binary>` directly
-after `run` and carries the original `GOCACHEPROG` value in an environment
-variable of its own; the exec step restores `GOCACHEPROG` and removes the
-carrier before it execs the built program. A `-exec` given later on the command
-line wins, as Go takes the last one. The program runs without the cache program
-in two cases: when `GOOS` or `GOARCH` is set, because a cross-compiled run
-needs Go's own `go_<os>_<arch>_exec`, and when a later `-exec` wins. `go
+disk. When `GOCACHEPROG` is set, `GOOS` and `GOARCH` match the host (or are
+unset) and `GOFLAGS` carries no `-exec`, the pass-through inserts `-exec
+<pass-through binary>` directly after `run` and carries the original
+`GOCACHEPROG` value in an environment variable of its own; the exec step
+restores `GOCACHEPROG` and removes the carrier before it execs the built
+program. A `-exec` given later on the command line wins, as Go takes the last
+one. The program runs without the cache program in three cases: when `GOOS` or
+`GOARCH` names a different target than the host, because a cross-compiled run
+needs Go's own `go_<os>_<arch>_exec`; when `GOFLAGS` sets `-exec` or `--exec`,
+which the inserted flag would override; and when a later `-exec` wins. `go
 generate` still runs without `GOCACHEPROG`, and its builds, like the tool's own
 build, still write Go's disk cache.
 
