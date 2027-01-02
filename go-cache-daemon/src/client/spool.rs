@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::fallback::FallbackNotice;
 use crate::files;
@@ -43,10 +43,13 @@ impl Spool {
         }
     }
 
-    /// Places the body under its output ID in the fallback directory, whose
-    /// files concurrent go commands share.
+    /// Places the body under its output ID and a name unique to this client
+    /// process, so the daemon's cleanup cannot delete a name this process is
+    /// publishing.
     pub fn publish(mut self, output_name: &str) -> Result<String, String> {
-        let path = self.fallback_dir.join(output_name);
+        static PROCESS_TAG: OnceLock<String> = OnceLock::new();
+        let tag = PROCESS_TAG.get_or_init(|| format!("{}-{}", std::process::id(), crate::timestamp::now_unix_nanos()));
+        let path = self.fallback_dir.join(format!("{tag}-{output_name}"));
         self.place(&path).map_err(|e| format!("fallback directory: {e}"))?;
         files::path_text(&path)
     }

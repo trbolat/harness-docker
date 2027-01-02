@@ -221,7 +221,9 @@ daemon:
   failing.
 
 The daemon removes files in the fallback directory at start and on its 10 s
-scan once no client that could still read them is alive.
+scan once no client that could still read them is alive. Each client names its
+fallback files after its own process, so a cleanup pass cannot delete a name
+another running client is publishing.
 
 The supervisor logs the daemon's exit cause and restarts it.
 

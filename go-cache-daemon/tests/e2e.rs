@@ -599,6 +599,7 @@ fn a_full_ram_directory_logs_a_ram_dir_write_failed_fallback() {
     input.flush().unwrap();
     line.clear();
     output.read_line(&mut line).unwrap();
+    let reply = go_cache_daemon::json::parse(line.trim_end()).unwrap();
     writeln!(input, "{{\"ID\":2,\"Command\":\"close\"}}").unwrap();
     input.flush().unwrap();
     line.clear();
@@ -612,6 +613,6 @@ fn a_full_ram_directory_logs_a_ram_dir_write_failed_fallback() {
     assert_eq!(fallbacks.len(), 1);
     assert_eq!(fallbacks[0].string("reason").unwrap(), "ram_dir_write_failed");
     assert_eq!(fallbacks[0].string("op").unwrap(), "put");
-    let stored = PathBuf::from(scratch.path("fallback")).join(go_cache_daemon::store::OutputId(output_id).to_string());
+    let stored = PathBuf::from(reply.string("DiskPath").unwrap());
     assert_eq!(std::fs::read(stored).unwrap(), b"hello");
 }

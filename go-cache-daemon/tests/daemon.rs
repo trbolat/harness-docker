@@ -562,6 +562,7 @@ fn a_refused_hello_logs_no_fallback_event() {
     input.flush().unwrap();
     line.clear();
     output.read_line(&mut line).unwrap();
+    let reply = go_cache_daemon::json::parse(line.trim_end()).unwrap();
     writeln!(input, "{{\"ID\":2,\"Command\":\"close\"}}").unwrap();
     input.flush().unwrap();
     line.clear();
@@ -571,7 +572,7 @@ fn a_refused_hello_logs_no_fallback_event() {
     server.join().unwrap();
 
     assert!(finished.status.success(), "{}", String::from_utf8_lossy(&finished.stderr));
-    let stored = PathBuf::from(scratch.path("fallback")).join(go_cache_daemon::store::OutputId(output_id).to_string());
+    let stored = PathBuf::from(reply.string("DiskPath").unwrap());
     assert_eq!(std::fs::read(stored).unwrap(), b"hello");
     let log_dir = scratch.path("log");
     let log = Path::new(&log_dir);
@@ -684,6 +685,103 @@ fn fallback_files_stay_while_an_older_client_is_alive() {
     client.wait().unwrap();
     wait_until("the old fallback file after the client ended", Duration::from_secs(12), || {
         !fallback.join("old").exists()
+    });
+    daemon.shutdown();
+}
+
+fn publish_fallback(scratch: &Scratch, output_id: [u8; 32], body: &[u8]) -> String {
+    let mut child = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.path("missing.sock"),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "500ms",
+            "--log-dir",
+            &scratch.path("log"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    let id_text = go_cache_daemon::base64::encode(&output_id);
+    writeln!(
+        input,
+        "{{\"ID\":1,\"Command\":\"put\",\"ActionID\":\"{id_text}\",\"OutputID\":\"{id_text}\",\"BodySize\":{}}}",
+        body.len()
+    )
+    .unwrap();
+    writeln!(input, "\"{}\"", go_cache_daemon::base64::encode(body)).unwrap();
+    input.flush().unwrap();
+    line.clear();
+    output.read_line(&mut line).unwrap();
+    let reply = go_cache_daemon::json::parse(line.trim_end()).unwrap();
+    writeln!(input, "{{\"ID\":2,\"Command\":\"close\"}}").unwrap();
+    input.flush().unwrap();
+    line.clear();
+    output.read_line(&mut line).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    reply.string("DiskPath").unwrap()
+}
+
+#[test]
+fn fallback_bodies_of_two_clients_use_different_names() {
+    let scratch = Scratch::new();
+    let output_id = [7u8; 32];
+    let first = publish_fallback(&scratch, output_id, b"hello");
+    let second = publish_fallback(&scratch, output_id, b"hello");
+
+    assert_ne!(first, second, "two client processes published under the same fallback name");
+    assert_eq!(std::fs::read(&first).unwrap(), b"hello");
+    assert_eq!(std::fs::read(&second).unwrap(), b"hello");
+}
+
+#[test]
+fn fallback_files_of_this_run_stay_while_a_client_is_alive() {
+    let _turn = older_client_turn();
+    let scratch = Scratch::new();
+    let fallback = scratch.0.join("fallback");
+    std::fs::create_dir_all(&fallback).unwrap();
+    let daemon = Daemon::start(&scratch, &[]);
+    std::thread::sleep(Duration::from_millis(20));
+
+    let holding = UnixListener::bind(scratch.path("hold.sock")).unwrap();
+    let mut client = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.path("hold.sock"),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "5s",
+            "--log-dir",
+            &scratch.path("log"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _stdin = client.stdin.take().unwrap();
+    let (_held, _) = holding.accept().unwrap();
+    std::fs::write(fallback.join("fresh"), b"fresh").unwrap();
+
+    std::thread::sleep(Duration::from_secs(12));
+    assert!(fallback.join("fresh").exists(), "removed while a client of this run is alive: {}", daemon.log());
+
+    client.kill().unwrap();
+    client.wait().unwrap();
+    wait_until("the fallback file after the client ended", Duration::from_secs(12), || {
+        !fallback.join("fresh").exists()
     });
     daemon.shutdown();
 }
