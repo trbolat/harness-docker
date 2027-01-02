@@ -345,8 +345,10 @@ switched in `config/.env`:
 It is off by default. Any other value stops a build with an error and shows
 as a note in `status`. `yes` builds the daemon into the image and needs both
 the Go and the Rust toolchains on: the daemon is a Rust binary built from
-source in its own image stage, and the Go toolchain is what it serves. A build
-with `GO_CACHE_DAEMON=yes` and either toolchain off stops with
+source in its own image stage, and the Go toolchain is what it serves. The
+daemon's `Cargo.toml` declares `rust-version = "1.88"`, so the image's Rust
+toolchain must be at least 1.88.0. A build with `GO_CACHE_DAEMON=yes` and
+either toolchain off stops with
 `GO_CACHE_DAEMON=yes needs the Rust and Go toolchains on`.
 
 Why it exists: `GOCACHE` (`~/.cache/go-build`) in the container's writable
