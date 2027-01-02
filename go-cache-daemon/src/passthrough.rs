@@ -270,7 +270,10 @@ fn parse_tool<'a>(rest: &'a [OsString], global_chdir: Option<OsString>) -> Optio
 }
 
 fn bool_flag_value(flag: &str, short: &str, long: &str) -> Option<bool> {
-    let value = flag.strip_prefix(short)?.strip_prefix('=').or_else(|| flag.strip_prefix(long)?.strip_prefix('='))?;
+    let value = flag
+        .strip_prefix(short)
+        .and_then(|value| value.strip_prefix('='))
+        .or_else(|| flag.strip_prefix(long).and_then(|value| value.strip_prefix('=')))?;
     match value {
         "1" | "t" | "T" | "true" | "TRUE" | "True" => Some(true),
         "0" | "f" | "F" | "false" | "FALSE" | "False" => Some(false),
@@ -279,7 +282,9 @@ fn bool_flag_value(flag: &str, short: &str, long: &str) -> Option<bool> {
 }
 
 fn string_flag_value<'a>(flag: &'a str, short: &str, long: &str) -> Option<&'a str> {
-    flag.strip_prefix(short)?.strip_prefix('=').or_else(|| flag.strip_prefix(long)?.strip_prefix('='))
+    flag.strip_prefix(short)
+        .and_then(|value| value.strip_prefix('='))
+        .or_else(|| flag.strip_prefix(long).and_then(|value| value.strip_prefix('=')))
 }
 
 fn exec_tool(
@@ -487,5 +492,32 @@ mod tests {
         let with_empty = OsString::from(format!(":{}::{}", own_dir.display(), real_dir.display()));
         assert_eq!(next_go(&with_empty, &own), Some(real));
         assert_eq!(search(&[own_dir]), None);
+    }
+
+    #[test]
+    fn double_dash_flags_parse_their_values() {
+        assert_eq!(bool_flag_value("--n=true", "-n", "--n"), Some(true));
+        assert_eq!(bool_flag_value("--n=false", "-n", "--n"), Some(false));
+        assert_eq!(bool_flag_value("-n=true", "-n", "--n"), Some(true));
+        assert_eq!(bool_flag_value("--n=maybe", "-n", "--n"), None);
+        assert_eq!(string_flag_value("--C=dir", "-C", "--C"), Some("dir"));
+        assert_eq!(string_flag_value("--modfile=x", "-modfile", "--modfile"), Some("x"));
+        assert_eq!(string_flag_value("--overlay=x", "-overlay", "--overlay"), Some("x"));
+        assert_eq!(string_flag_value("-modfile=x", "-modfile", "--modfile"), Some("x"));
+        assert_eq!(string_flag_value("--modfilex", "-modfile", "--modfile"), None);
+        assert_eq!(string_flag_value("--modfile", "-modfile", "--modfile"), None);
+    }
+
+    #[test]
+    fn parse_tool_recognises_double_dash_flags() {
+        let rest: Vec<OsString> = ["--C=dir", "--n=true", "--modfile=x", "--overlay=y", "probe", "arg"]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        let invocation = parse_tool(&rest, None).expect("a parsed tool invocation");
+        assert_eq!(invocation.name, OsStr::new("probe"));
+        assert!(invocation.print_only);
+        assert_eq!(invocation.args, [OsString::from("arg")]);
+        assert_eq!(invocation.chdir, Some(OsString::from("dir")));
     }
 }
