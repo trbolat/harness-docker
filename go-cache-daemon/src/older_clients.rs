@@ -5,6 +5,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::proc_stat::ProcStat;
+
 pub struct OlderClients {
     exe: PathBuf,
     started: u64,
@@ -19,7 +21,7 @@ impl OlderClients {
     fn in_proc(proc_root: &Path) -> io::Result<OlderClients> {
         Ok(OlderClients {
             exe: std::fs::read_link(proc_root.join("self/exe"))?,
-            started: process_start_ticks(proc_root, "self")?,
+            started: ProcStat::read(proc_root, "self")?.start_ticks,
             proc_root: proc_root.to_path_buf(),
         })
     }
@@ -78,32 +80,12 @@ fn client_start(proc_root: &Path, pid: u32, own_exe: &Path) -> io::Result<Option
     if args.next() != Some(b"client".as_slice()) {
         return Ok(None);
     }
-    Ok(Some(process_start_ticks(proc_root, pid)))
-}
-
-fn process_start_ticks(proc_root: &Path, pid: impl std::fmt::Display) -> io::Result<u64> {
-    parse_start_ticks(&std::fs::read_to_string(proc_root.join(format!("{pid}/stat")))?)
-}
-
-/// The 22nd field of a process's stat line, counted after the parenthesized
-/// command name, which may itself contain spaces and parentheses.
-fn parse_start_ticks(stat: &str) -> io::Result<u64> {
-    let (_, rest) = stat.rsplit_once(')').ok_or_else(|| io::Error::other("no command name in stat"))?;
-    let field = rest.split_whitespace().nth(19).ok_or_else(|| io::Error::other("no start time in stat"))?;
-    field.parse::<u64>().map_err(|error| io::Error::other(format!("start time {field:?}: {error}")))
+    Ok(Some(ProcStat::read(proc_root, pid).map(|stat| stat.start_ticks)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_start_time_is_field_22_after_the_command_name() {
-        let stat = "1234 (a) b) R 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 987654321 20";
-        assert_eq!(parse_start_ticks(stat).unwrap(), 987_654_321);
-        assert!(parse_start_ticks("1234 no-command").is_err());
-        assert!(parse_start_ticks("1234 (comm) R 1 2").is_err());
-    }
 
     fn stat_line(start_ticks: u64) -> String {
         format!("1234 (client) R 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 {start_ticks} 20")

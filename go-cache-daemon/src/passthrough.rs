@@ -10,6 +10,8 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
+use crate::go_args::{bool_flag_value, subcommand_position};
+
 const RUN_GOCACHEPROG: &str = "GO_CACHE_DAEMON_RUN_GOCACHEPROG";
 
 pub fn invoked_as_go() -> bool {
@@ -158,18 +160,6 @@ fn quoted_exec_word(program: &OsStr) -> OsString {
     OsString::from_vec(quoted)
 }
 
-fn subcommand_position(args: &[OsString]) -> Option<usize> {
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].to_str() {
-            Some("-C" | "--C") => index += 2,
-            Some(flag) if flag.starts_with("-C=") || flag.starts_with("--C=") => index += 1,
-            _ => return Some(index),
-        }
-    }
-    None
-}
-
 fn global_chdir(leading: &[OsString]) -> Option<OsString> {
     let mut index = 0;
     let mut chdir = None;
@@ -267,18 +257,6 @@ fn parse_tool<'a>(rest: &'a [OsString], global_chdir: Option<OsString>) -> Optio
         }
     }
     None
-}
-
-fn bool_flag_value(flag: &str, short: &str, long: &str) -> Option<bool> {
-    let value = flag
-        .strip_prefix(short)
-        .and_then(|value| value.strip_prefix('='))
-        .or_else(|| flag.strip_prefix(long).and_then(|value| value.strip_prefix('=')))?;
-    match value {
-        "1" | "t" | "T" | "true" | "TRUE" | "True" => Some(true),
-        "0" | "f" | "F" | "false" | "FALSE" | "False" => Some(false),
-        _ => None,
-    }
 }
 
 fn string_flag_value<'a>(flag: &'a str, short: &str, long: &str) -> Option<&'a str> {
