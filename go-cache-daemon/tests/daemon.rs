@@ -905,6 +905,21 @@ fn fallback_files_of_this_run_stay_while_a_client_is_alive() {
 }
 
 #[test]
+fn a_call_deadline_earlier_than_the_rpc_timeout_wakes_the_watcher() {
+    let scratch = Scratch::new();
+    let listener = UnixListener::bind(scratch.socket()).unwrap();
+    let conn = Conn::dial(Path::new(&scratch.socket()), Some(Duration::from_secs(2))).unwrap();
+    // Let the watcher fall asleep with nothing pending, as it does right after a dial.
+    std::thread::sleep(Duration::from_millis(50));
+    let deadline = Instant::now() + Duration::from_millis(200);
+    let start = Instant::now();
+    let failure = conn.ask_before(Request { op: Op::Hello, ..Default::default() }, Some(deadline)).unwrap_err();
+    assert!(matches!(failure, CallError::TimedOut(_)), "{failure:?}");
+    assert!(start.elapsed() < Duration::from_secs(1), "the earlier deadline took {:?}", start.elapsed());
+    drop(listener);
+}
+
+#[test]
 fn a_silent_daemon_times_out_and_a_closed_one_is_lost() {
     let scratch = Scratch::new();
     let listener = UnixListener::bind(scratch.socket()).unwrap();

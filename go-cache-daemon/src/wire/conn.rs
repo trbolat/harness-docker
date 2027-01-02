@@ -54,6 +54,7 @@ pub struct Conn {
 struct Shared {
     writer: Mutex<Option<UnixStream>>,
     calls: Mutex<Calls>,
+    calls_changed: Condvar,
     rpc_timeout: Option<Duration>,
     closed: Mutex<bool>,
     ended: Condvar,
@@ -118,6 +119,7 @@ impl Conn {
             request.id = calls.last_id;
             let deadline = deadline.or_else(|| shared.rpc_timeout.map(|rpc_timeout| Instant::now() + rpc_timeout));
             calls.pending.insert(request.id, Pending { deadline, done: Box::new(done) });
+            shared.calls_changed.notify_all();
         }
         let line = request.encode();
         let written = match shared.writer.lock().unwrap().as_mut() {
@@ -184,6 +186,7 @@ impl Shared {
         Arc::new(Shared {
             writer: Mutex::new(writer),
             calls: Mutex::new(calls),
+            calls_changed: Condvar::new(),
             rpc_timeout,
             closed: Mutex::new(false),
             ended: Condvar::new(),
@@ -227,6 +230,7 @@ impl Shared {
                 return;
             }
             calls.failure = Some(cause.clone());
+            self.calls_changed.notify_all();
             std::mem::take(&mut calls.pending)
         };
         for call in pending.into_values() {
@@ -234,27 +238,25 @@ impl Shared {
         }
     }
 
-    /// Sleeps to the oldest pending deadline. With nothing pending it sleeps
-    /// one timeout, which no later call's deadline can precede, so a call never
-    /// has to wake it.
+    /// Sleeps to the oldest pending deadline and is woken when one is added.
     fn watch_deadlines(&self, rpc_timeout: Duration) {
         loop {
             let now = Instant::now();
-            let next = {
-                let calls = self.calls.lock().unwrap();
-                if calls.failure.is_some() {
-                    return;
-                }
-                calls.pending.values().next().and_then(|call| call.deadline)
-            };
-            match next {
+            let calls = self.calls.lock().unwrap();
+            if calls.failure.is_some() {
+                return;
+            }
+            let next = calls.pending.values().filter_map(|call| call.deadline).min();
+            let wait = match next {
                 Some(deadline) if deadline <= now => {
+                    drop(calls);
                     let rpc_timeout = crate::duration::format(rpc_timeout.as_nanos() as i64);
                     return self.fail(CallError::TimedOut(format!("{LOST}: no reply within {rpc_timeout}")));
                 }
-                Some(deadline) => thread::sleep(deadline - now),
-                None => thread::sleep(rpc_timeout),
-            }
+                Some(deadline) => deadline - now,
+                None => rpc_timeout,
+            };
+            let _ = self.calls_changed.wait_timeout(calls, wait).unwrap();
         }
     }
 }
