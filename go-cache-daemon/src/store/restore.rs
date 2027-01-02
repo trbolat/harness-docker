@@ -157,7 +157,8 @@ impl Locked<'_> {
     }
 
     fn remove_unreferenced_bodies(&self) -> io::Result<()> {
-        let referenced: HashSet<_> = self.outputs.keys().map(|&id| self.store.disk_path(id)).collect();
+        let referenced: HashSet<_> =
+            self.outputs.iter().filter(|(_, output)| output.on_disk).map(|(&id, _)| self.store.disk_path(id)).collect();
         for file in std::fs::read_dir(self.store.disk.body_dir())? {
             let path = file?.path();
             if !referenced.contains(&path) {

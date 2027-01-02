@@ -265,7 +265,9 @@ impl Locked<'_> {
                 entry.recorded = false;
             }
         }
-        files::remove(&self.store.disk_path(id));
+        if !self.disk_cleanup_held {
+            files::remove(&self.store.disk_path(id));
+        }
         self.set_on_disk(id, None);
         self.requeue(id);
     }

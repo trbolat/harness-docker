@@ -357,6 +357,50 @@ fn a_restart_holds_disk_cleanup_while_an_older_client_is_alive() {
 }
 
 #[test]
+fn a_released_body_stays_on_disk_while_the_cleanup_is_held() {
+    let _turn = older_client_turn();
+    let scratch = Scratch::new();
+    let log = scratch.path("log");
+    let holding = UnixListener::bind(scratch.path("hold.sock")).unwrap();
+    let mut client = Command::new(BINARY)
+        .args([
+            "client",
+            "--socket",
+            &scratch.path("hold.sock"),
+            "--fallback-dir",
+            &scratch.path("fallback"),
+            "--rpc-timeout",
+            "5s",
+            "--log-dir",
+            &log,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _stdin = client.stdin.take().unwrap();
+    let (_held, _) = holding.accept().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+
+    let daemon = Daemon::start(&scratch, &[("ram-max", "1"), ("ram-hard-max", "1"), ("admit", "size_lt:1")]);
+    let session = connect(&scratch);
+    put(&session, 1, b"abcd");
+    close(&session);
+    let body = scratch.0.join("disk/o").join(OutputId([1; 32]).to_string());
+    assert!(body.exists(), "the released body was deleted while cleanup was held: {}", daemon.log());
+
+    client.kill().unwrap();
+    client.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while body.exists() {
+        assert!(Instant::now() < deadline, "the orphan body stayed after the hold ended: {}", daemon.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    daemon.shutdown();
+}
+
+#[test]
 fn an_accept_error_flushes_before_the_daemon_exits() {
     let scratch = Scratch::new();
     let flags = daemon_flags_with(&scratch, &[("flush-on-shutdown", "true")]);
