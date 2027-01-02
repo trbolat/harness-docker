@@ -155,7 +155,7 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
         Ok(Stop::Requested) => {
             // A blocked accept is only woken by a connection.
             closing.store(true, Ordering::SeqCst);
-            UnixStream::connect(&config.socket).map_err(|e| format!("stop listening: {e}"))?;
+            wake_accept(&config.socket)?;
             None
         }
         Ok(Stop::AcceptFailed(error)) => Some(error),
@@ -181,6 +181,16 @@ pub fn run(config: Config, mut signalled: UnixStream) -> Result<(), String> {
     match accept_error {
         Some(error) => Err(format!("accept: {error}")),
         None => Ok(()),
+    }
+}
+
+/// Wakes the accepting thread so it sees the closing flag. A refused
+/// connection means it has already closed the listener.
+fn wake_accept(socket: &Path) -> Result<(), String> {
+    match UnixStream::connect(socket) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => Ok(()),
+        Err(error) => Err(format!("stop listening: {error}")),
     }
 }
 
@@ -227,5 +237,22 @@ impl Daemon {
         if waited.timed_out() {
             eprintln!("stopping with clients still open after {SHUTDOWN_GRACE:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_wake_connection_means_the_listener_is_closed() {
+        let dir = std::env::temp_dir().join(format!("go-cache-daemon-wake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let closed = dir.join("closed.sock");
+        drop(UnixListener::bind(&closed).unwrap());
+        assert!(wake_accept(&closed).is_ok());
+        assert!(wake_accept(&dir.join("missing.sock")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
